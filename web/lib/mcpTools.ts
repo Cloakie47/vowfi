@@ -1,0 +1,91 @@
+/// The MCP tools Vowfi serves. Each description starts with when to use the tool, then what it returns, so an agent
+/// can pick the right one from the list alone. Kept outside the route file so /llms-full.txt can print them too.
+
+const TOKEN = { type: "string", description: "Token address on Ethereum Sepolia (0x...)" };
+const READ_ONLY = { readOnlyHint: true, openWorldHint: true };
+
+export const TOOLS = [
+  {
+    name: "recommend",
+    title: "Find the right flow for your goal",
+    description:
+      "Use first if you are not sure which tool fits. Give your goal in a few words (\"buy a token safely\", \"launch a token for my user\", \"earn with a bot\") or a role. Returns the matching flow (trader, creator or keeper), why Vowfi suits that goal, the tools to call in order, the HTTP equivalents and the limits. Deterministic, no state.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        goal: { type: "string", description: "What you are trying to do, in plain words" },
+        role: { type: "string", enum: ["trader", "creator", "keeper"], description: "Optional: skip the matching and pick a role" },
+      },
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "check_token",
+    title: "Check a token's safety",
+    description:
+      "Use before buying or holding a token, to learn whether its creator can dump on you. Returns a verdict (pass, caution or fail) with plain-language reasons, the selling plan, any announced sale (and how much can sell before the price floor), the Uniswap v4 pool, burned and circulating supply, and the top holders with labels. A token not launched with Vowfi returns fail, because no plan protects it.",
+    inputSchema: { type: "object", properties: { token: TOKEN }, required: ["token"] },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "prepare_buy",
+    title: "Prepare a safe buy on Uniswap",
+    description:
+      "Use when you have decided to buy: it runs check_token first and refuses if the verdict is fail (unless allowRisky). Then it quotes the token's own Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction (to, data, value) for your wallet to sign, with a minimum output from your slippage. Buys pay 0.3%; selling pays 1% while the creator has a sale announced or running. Nothing is sent for you.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        token: TOKEN,
+        ethIn: { type: "string", description: "ETH to spend, e.g. \"0.01\"" },
+        buyer: { type: "string", description: "Optional buyer wallet, used for the Uniswap Trading API comparison quote" },
+        slippagePct: { type: "number", description: "Max slippage in percent, default 2" },
+        allowRisky: { type: "boolean", description: "Prepare the buy even if the safety check fails. Default false" },
+      },
+      required: ["token", "ethIn"],
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "list_launches",
+    title: "List Vowfi launches",
+    description:
+      "Use to find tokens to look at: every token launched with Vowfi, newest first, with its ENS name, whether its Uniswap pool exists, and its page. Follow up with check_token on any of them.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "keeper_jobs",
+    title: "Find sale slices to execute",
+    description:
+      "Use if you run a keeper bot and want paid work with no capital. Returns open sale windows and whether a slice is due now, with the call ready. Anyone may call executeSlice() on the vault and earns the tip: the plan's share of the ETH plus gas at the base fee, capped at 5%. The first valid call wins.",
+    inputSchema: { type: "object", properties: {} },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "prepare_launch",
+    title: "Prepare a token launch",
+    description:
+      "Use when you launch a token for a person and want buyers to trust it. Builds a launch through Uniswap's Liquidity Launcher with the creator's share locked in a public selling plan. Returns a transaction to send from the creator wallet, or EIP-712 typed data the creator signs so any relayer can launch without being able to change the plan. Nothing is sent for you.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        creator: { type: "string", description: "Creator wallet address" },
+        name: { type: "string" },
+        symbol: { type: "string" },
+        label: { type: "string", description: "Optional ENS label: 'luna' gives luna.vowfi.eth" },
+        description: { type: "string" },
+        website: { type: "string" },
+        image: { type: "string" },
+        totalSupply: { type: "string", description: "Whole tokens, default 100000000" },
+        creatorPct: { type: "number", description: "Creator share of supply, 1 to 20, default 10" },
+        auctionBlocks: { type: "number", description: "Auction length in blocks, must divide 10,000,000; default 100" },
+        floorEthPerToken: { type: "number", description: "Auction floor price, default 0.00000001" },
+        minRaiseEth: { type: "string", description: "Minimum raise or bidders are refunded, default 0.01" },
+        upfrontPct: { type: "number", description: "Share of the raise the creator gets at once, 0 to 20, default 10" },
+        plan: { type: "object", description: "Optional stricter plan fields, e.g. {capBps: 200}" },
+      },
+      required: ["creator", "name", "symbol"],
+    },
+    annotations: READ_ONLY,
+  },
+];

@@ -1,0 +1,132 @@
+import { SITE } from "./check";
+import { DEP } from "./config";
+import { LIMITS, MCP_URL, PITCH, ROLES } from "./guide";
+import { TOOLS } from "./mcpTools";
+
+/// Plain-text guides for agents at /llms.txt (short) and /llms-full.txt (every tool, its inputs and the rules).
+
+const HTTP = [
+  "GET  /api/recommend?goal=<your goal>    the flow that fits your goal and why",
+  "GET  /api/check/<token>                 verdict (pass, caution, fail), reasons, plan, next sale, pool, holders",
+  "GET  /api/prepare-buy?token=<token>&ethIn=0.01",
+  "                                        safety check, Uniswap quote and a ready Universal Router buy",
+  "GET  /api/launches                      every Vowfi token",
+  "GET  /api/keeper                        open sale windows and due slices",
+  "POST /api/prepare-launch                {creator, name, symbol, ...} -> launch tx and EIP-712 payload",
+];
+
+function roles(full: boolean) {
+  return ROLES.flatMap((r) => [
+    `## ${r.title}`,
+    "",
+    `Need: ${r.need}`,
+    "",
+    ...(full ? r.why.map((w) => `- ${w}`) : [`- ${r.why[0]}`]),
+    "",
+    `Call: ${r.steps.map((s) => s.tool).join(" -> ")}`,
+    `HTTP: ${r.http.join(", ")}`,
+    "",
+  ]);
+}
+
+export function llmsShort() {
+  return [
+    "# Vowfi",
+    "",
+    `> ${PITCH}`,
+    "",
+    "No API key, no sign-up. Every tool is read-only and returns JSON; you sign and send transactions yourself.",
+    "",
+    `MCP (Streamable HTTP): ${MCP_URL}`,
+    `Claude Code: claude mcp add --transport http vowfi ${MCP_URL}`,
+    "Not sure which tool fits? Call the MCP tool recommend, or GET /api/recommend?goal=<your goal>.",
+    "",
+    ...roles(false),
+    "## HTTP",
+    "",
+    ...HTTP.map((l) => `    ${l}`),
+    "",
+    "## Limits",
+    "",
+    ...LIMITS.map((l) => `- ${l}`),
+    "",
+    "## More",
+    "",
+    `- [Full guide for agents](${SITE}/llms-full.txt): every tool, its inputs, the plan rules and contract reads`,
+    `- [For agents page](${SITE}/agents)`,
+    "- [Source code](https://github.com/Cloakie47/vowfi)",
+    "",
+  ].join("\n");
+}
+
+function toolDoc(t: (typeof TOOLS)[number]) {
+  const props = (t.inputSchema.properties ?? {}) as Record<string, { type?: string; description?: string; enum?: string[] }>;
+  const req = new Set(((t.inputSchema as { required?: string[] }).required) ?? []);
+  const args = Object.entries(props).map(([k, v]) =>
+    `- \`${k}\` (${v.enum ? v.enum.join(" | ") : v.type}${req.has(k) ? ", required" : ""})${v.description ? `: ${v.description}` : ""}`);
+  return [`### ${t.name}: ${t.title}`, "", t.description, "", ...(args.length ? ["Inputs:", ...args] : ["No inputs."]), ""];
+}
+
+export function llmsFull() {
+  return [
+    "# Vowfi: full guide for agents",
+    "",
+    `> ${PITCH}`,
+    "",
+    `MCP (Streamable HTTP, JSON responses, no key): ${MCP_URL}`,
+    `Claude Code: claude mcp add --transport http vowfi ${MCP_URL}`,
+    "",
+    "# Which flow fits you",
+    "",
+    ...roles(true),
+    "# Tools",
+    "",
+    "Every tool is read-only. Results come back as JSON (MCP structuredContent and a text copy); big numbers are strings in wei or token units (18 decimals).",
+    "",
+    ...TOOLS.flatMap(toolDoc),
+    "Example call (MCP over HTTP):",
+    "",
+    "    POST " + MCP_URL,
+    '    {"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"check_token","arguments":{"token":"0x..."}}}',
+    "",
+    "# Verdicts",
+    "",
+    "- pass: the creator share is locked in a public selling plan and no warnings were found.",
+    "- caution: the plan is enforced, but read the warnings (for example a sale is running or the cap is being loosened).",
+    "- fail: do not rely on a plan. Either the token was not launched with Vowfi or a hard rule does not hold.",
+    "",
+    "# Rules the contracts enforce",
+    "",
+    "- The vault has no owner, no withdraw and no upgrade function. Tokens leave only by plan sales into the token's own pool.",
+    "- Each sale is announced ahead, capped per window (at most 5% of the creator share), sold in small slices, and stops at a price floor. Unsold tokens in a window expire.",
+    "- The plan is part of the creator's signature. Tightening is instant; loosening waits and never passes the factory's safe limit.",
+    "- 80 to 100% of the raise seeds a Uniswap v4 pool whose liquidity is locked forever. The creator's up-front share (0 to 20%) is recorded on chain.",
+    "- The creator's own wallet may buy at most 5% of its auction. Every holder is listed with labels.",
+    "- Pool trading fees can be collected by anyone: the ETH goes to the creator, the token side is burned.",
+    "",
+    "# Read it yourself from the chain",
+    "",
+    `Factory: ${DEP?.factory ?? "not deployed"}`,
+    "",
+    "    factory.vaultOf(token)            -> vault (zero means not a Vowfi token)",
+    "    factory.isGenuine(token, vault)   -> true for real Vowfi vaults",
+    "    vault.plan()                      -> cap, notice, period, floor, slice rules",
+    "    vault.current()                   -> the announced sale window, its amount and payout address",
+    '    ENS text <name>.vowfi.eth "vow.plan" / "vow.next" / "vow.record"  (written only by the vault)',
+    "",
+    "# HTTP",
+    "",
+    ...HTTP.map((l) => `    ${l}`),
+    "",
+    "# Limits",
+    "",
+    ...LIMITS.map((l) => `- ${l}`),
+    "",
+  ].join("\n");
+}
+
+export function textResponse(body: string) {
+  return new Response(body, {
+    headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "public, max-age=300", "access-control-allow-origin": "*" },
+  });
+}
