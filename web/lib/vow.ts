@@ -59,6 +59,11 @@ export async function findAuction(c: PublicClient, token: Address, vault: Addres
 }
 
 export async function poolSqrtPrice(c: PublicClient, vault: Address) {
+  return (await poolState(c, vault)).sqrtP;
+}
+
+/// Reads the v4 pool's price and active liquidity straight from the PoolManager (Pool.State: slot0 at +0, liquidity at +3).
+export async function poolState(c: PublicClient, vault: Address) {
   const key = await c.readContract({ address: vault, abi: vowVaultAbi, functionName: "poolKey" });
   const id = keccak256(
     encodeAbiParameters(
@@ -67,13 +72,37 @@ export async function poolSqrtPrice(c: PublicClient, vault: Address) {
     ),
   );
   const slot = keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], [id, 6n]));
-  const word = await c.readContract({
-    address: DEP!.poolManager,
-    abi: poolManagerAbi,
-    functionName: "extsload",
-    args: [slot],
-  });
-  return BigInt(word) & ((1n << 160n) - 1n);
+  const read = (s: `0x${string}`) =>
+    c.readContract({ address: DEP!.poolManager, abi: poolManagerAbi, functionName: "extsload", args: [s] });
+  const liqSlot = `0x${(BigInt(slot) + 3n).toString(16).padStart(64, "0")}` as const;
+  const [w0, w3] = await Promise.all([read(slot), read(liqSlot)]);
+  return { poolId: id, sqrtP: BigInt(w0) & ((1n << 160n) - 1n), liquidity: BigInt(w3) & ((1n << 128n) - 1n) };
+}
+
+/// Tokens the vault can sell before the window's price floor stops it, at today's pool depth.
+/// Selling the token raises sqrtPrice; amount1 = L * (sqrtB - sqrtA) / 2^96 for a single full-range position.
+export function sellableBeforeFloor(liquidity: bigint, sqrtP: bigint, maxSqrt: bigint) {
+  if (maxSqrt <= sqrtP) return 0n;
+  return (liquidity * (maxSqrt - sqrtP)) >> 96n;
+}
+
+/// Checkpoint hints for exiting a bid whose max price is at or below the final clearing price.
+export async function bidHints(c: PublicClient, auction: Address, maxPrice: bigint) {
+  const a = { address: auction, abi: ccaAbi } as const;
+  let b = await c.readContract({ ...a, functionName: "lastCheckpointedBlock" });
+  const list: { block: bigint; price: bigint }[] = [];
+  while (b !== 0n && list.length < 500) {
+    const cp = await c.readContract({ ...a, functionName: "checkpoints", args: [b] });
+    list.unshift({ block: b, price: cp[0] });
+    b = cp[4];
+  }
+  let lastFull = 0n;
+  let outbid = 0n;
+  for (const cp of list) {
+    if (cp.price < maxPrice) lastFull = cp.block;
+    if (cp.price > maxPrice && outbid === 0n) outbid = cp.block;
+  }
+  return { lastFull, outbid, lastCheckpointed: list.at(-1)?.block ?? 0n };
 }
 
 export async function ensText(c: PublicClient, label: string, dns: `0x${string}`, keys: string[]) {
@@ -152,7 +181,7 @@ export async function loadToken(c: PublicClient, token: Address) {
   const [
     name, symbol, totalSupply, held, vaultEth, creator, allocation, plan, current, poolBound,
     totalSold, totalExpired, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
-    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensNameRaw, genuine,
+    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensNameRaw, genuine, totalBurned,
   ] = await Promise.all([
     c.readContract({ address: token, abi: erc20Abi, functionName: "name" }),
     c.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }),
@@ -176,6 +205,7 @@ export async function loadToken(c: PublicClient, token: Address) {
     c.readContract({ ...v, functionName: "pendingCapAt" }),
     c.readContract({ ...v, functionName: "ensName" }),
     c.readContract({ address: f, abi: vowFactoryAbi, functionName: "isGenuine", args: [token, vault] }),
+    c.readContract({ ...v, functionName: "totalBurned" }),
   ]);
   const creatorHeld = await c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [creator] });
 
@@ -184,7 +214,7 @@ export async function loadToken(c: PublicClient, token: Address) {
   let auction = null;
   if (auctionAddr) {
     const a = { address: auctionAddr, abi: ccaAbi } as const;
-    const [startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply] = await Promise.all([
+    const [startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply, unsold] = await Promise.all([
       c.readContract({ ...a, functionName: "startBlock" }),
       c.readContract({ ...a, functionName: "endBlock" }),
       c.readContract({ ...a, functionName: "floorPrice" }),
@@ -193,11 +223,13 @@ export async function loadToken(c: PublicClient, token: Address) {
       c.readContract({ ...a, functionName: "currencyRaised" }),
       c.readContract({ ...a, functionName: "isGraduated" }),
       c.readContract({ ...a, functionName: "totalSupply" }),
+      c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [auctionAddr] }),
     ]);
-    auction = { address: auctionAddr, startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply };
+    auction = { address: auctionAddr, startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply, held: unsold };
   }
 
-  const sqrtP = poolBound ? await poolSqrtPrice(c, vault) : undefined;
+  const pool = poolBound ? await poolState(c, vault) : undefined;
+  const sqrtP = pool?.sqrtP;
 
   // History
   const [announced, slices, expired] = await Promise.all([
@@ -213,9 +245,9 @@ export async function loadToken(c: PublicClient, token: Address) {
   return {
     token, vault, launchBlock, limits, block: { number: block.number, timestamp: block.timestamp },
     name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
-    totalSold, totalExpired, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
+    totalSold, totalExpired, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
     nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine,
-    auction, sqrtP, history: { announced, slices, expired },
+    auction, sqrtP, pool, history: { announced, slices, expired },
   };
 }
 
@@ -232,7 +264,7 @@ export async function myBids(c: PublicClient, auction: Address, owner: Address, 
   return Promise.all(
     logs.map(async (l) => {
       const b = await c.readContract({ address: auction, abi: ccaAbi, functionName: "bids", args: [l.args.id!] });
-      return { id: l.args.id!, price: l.args.price!, amount: l.args.amount!, exitedBlock: b[2], tokensFilled: b[6] };
+      return { id: l.args.id!, price: b[3], amount: l.args.amount!, exitedBlock: b[2], tokensFilled: b[6] };
     }),
   );
 }

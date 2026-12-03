@@ -9,7 +9,7 @@ import { vowVaultAbi } from "@/lib/abis";
 import { ccaAbi, lbpStrategyAbi } from "@/lib/abis-extra";
 import { DEP, EXPLORER, PRICE_UNIT } from "@/lib/config";
 import { duration, eth, pct, q96ToEth, short, sqrtToEthPerToken, tokens } from "@/lib/format";
-import { type TokenData, loadToken, myBids, stageOf } from "@/lib/vow";
+import { type TokenData, bidHints, loadToken, myBids, sellableBeforeFloor, stageOf } from "@/lib/vow";
 import { Avatar, Bar, StageTag } from "./ui";
 import { useTx } from "@/lib/useTx";
 import { TxStatus } from "./TxStatus";
@@ -139,6 +139,7 @@ function stageText(d: TokenData) {
   if (!d.poolBound && a) {
     if (d.block.number < a.startBlock) return "auction starts soon";
     if (d.block.number <= a.endBlock) return `${a.endBlock - d.block.number} blocks left in the auction`;
+    if (!a.graduated) return "auction missed its minimum: bidders can take their ETH back";
     return "auction ended, pool not created yet";
   }
   return d.poolBound ? "Uniswap v4 pool, liquidity locked" : "";
@@ -169,6 +170,9 @@ function SafetyCard({ d }: { d: TokenData }) {
         <Check ok={true}>Vault has no owner, no withdraw and no upgrade function</Check>
         <Check ok={within}>Plan is within the safe limits</Check>
         <Check ok={true}>Pool liquidity is locked forever</Check>
+        <Check ok={d.held <= d.allocation - d.totalSold}>
+          Vault holds only the creator share ({tokens(d.held, 0)} {d.symbol}); {tokens(d.totalBurned, 0)} unsold tokens burned
+        </Check>
         <Check ok={d.creatorHeld === 0n}>Creator wallet holds {tokens(d.creatorHeld)} {d.symbol} outside the vault</Check>
         <Check ok="info">Wallets the creator never used here cannot be checked by anyone</Check>
       </ul>
@@ -200,6 +204,7 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
         <Stat label="In vault now" value={tokens(d.held, 0)} />
         <Stat label="Sold so far" value={tokens(d.totalSold, 0)} />
         <Stat label="Expired unsold" value={tokens(d.totalExpired, 0)} />
+        <Stat label="Burned (unsold at launch)" value={tokens(d.totalBurned, 0)} />
         <Stat label="ETH paid to creator" value={eth(d.totalEthToCreator)} />
       </div>
       {w.end !== 0n && (
@@ -219,17 +224,31 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
             />
             <Stat label="ETH goes to" value={<span className="mono">{short(w.payTo)}</span>} />
           </div>
+          {d.pool && now < w.end && (() => {
+            const can = sellableBeforeFloor(d.pool.liquidity, d.pool.sqrtP, w.maxSqrtPriceX96);
+            const left = w.amount - w.sold;
+            const share = left > 0n ? Number((can * 10_000n) / left) / 100 : 100;
+            return (
+              <p className="text-xs text-zinc-500">
+                At today&apos;s pool depth about {tokens(can < left ? can : left, 0)} {d.symbol} can sell before the{" "}
+                {pct(d.plan.floorBps)} price floor stops this window
+                {can < left ? ` (${share.toFixed(1)}% of what is left). New buyers raise this.` : " (all of it)."}
+              </p>
+            );
+          })()}
           {live && (
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <button className="btn" disabled={!canSlice || tx.busy} onClick={() => tx.send("Sell slice", {
                 address: d.vault, abi: vowVaultAbi, functionName: "executeSlice",
               })}>
-                Sell next slice and earn {pct(d.plan.tipBps)} tip
+                Sell next slice and earn the tip
               </button>
               {!canSlice && now < nextSliceAt && (
                 <span className="text-xs text-zinc-500">Next slice in {duration(nextSliceAt - now)}</span>
               )}
-              <span className="text-xs text-zinc-500">Anyone can do this. Keeper agents race for the tip.</span>
+              <span className="text-xs text-zinc-500">
+                Anyone can do this. Tip: {pct(d.plan.tipBps)} of the ETH plus the keeper&apos;s gas at the base fee (at most 5%).
+              </span>
             </div>
           )}
           <TxStatus s={tx} />
@@ -267,11 +286,26 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   const blocksLeft = a.endBlock - n;
   const clearingEth = Number(a.clearingPrice) / 2 ** 96;
   const suggested = (clearingEth * 2).toPrecision(2);
+  const steps = BigInt(Math.ceil(Number(price || suggested) * Number(PRICE_UNIT)));
+  const maxPrice = a.tickSpacing * steps;
+  const tooLow = maxPrice <= a.clearingPrice;
+
+  /// Bids above the final price exit normally; bids at or below it were outbid or partly filled and need checkpoint hints.
+  async function settle(b: { id: bigint; price: bigint }) {
+    if (!a.graduated || b.price > a.clearingPrice) {
+      return tx.send("Settle bid", { address: a.address, abi: ccaAbi, functionName: "exitBid", args: [b.id] });
+    }
+    let h = await bidHints(c!, a.address, b.price);
+    if (h.lastCheckpointed <= a.endBlock) {
+      if (!(await tx.send("Checkpoint", { address: a.address, abi: ccaAbi, functionName: "checkpoint" }))) return;
+      h = await bidHints(c!, a.address, b.price);
+    }
+    return tx.send("Settle bid", {
+      address: a.address, abi: ccaAbi, functionName: "exitPartiallyFilledBid", args: [b.id, h.lastFull, h.outbid],
+    });
+  }
 
   function bid() {
-    const p = Number(price || suggested);
-    const steps = BigInt(Math.ceil(p * Number(PRICE_UNIT)));
-    const maxPrice = a.tickSpacing * steps;
     const value = parseEther(amount);
     tx.send("Bid", {
       address: a.address, abi: ccaAbi, functionName: "submitBid",
@@ -326,12 +360,13 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
             <span className="label">ETH to spend</span>
             <input className="input w-32" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
-          <button className="btn" disabled={tx.busy || !address} onClick={bid}>
+          <button className="btn" disabled={tx.busy || !address || tooLow} onClick={bid}>
             Place bid
           </button>
+          {tooLow && <span className="text-xs text-red-600">Max price must be above the clearing price</span>}
         </div>
       )}
-      {ended && !d.poolBound && (
+      {ended && !d.poolBound && a.graduated && (
         <div className="flex flex-wrap items-center gap-3">
           <button className="btn" disabled={tx.busy || n <= a.endBlock + 1n} onClick={createPool}>
             Create the Uniswap pool
@@ -348,10 +383,8 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
               <span>{eth(b.amount)}</span>
               <span className="text-zinc-500">max {q96ToEth(b.price)}</span>
               {ended && b.exitedBlock === 0n && (
-                <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Settle bid", {
-                  address: a.address, abi: ccaAbi, functionName: "exitBid", args: [b.id],
-                })}>
-                  Settle bid
+                <button className="btn-ghost" disabled={tx.busy} onClick={() => settle(b)}>
+                  {a.graduated ? "Settle bid" : "Take my ETH back"}
                 </button>
               )}
               {ended && b.exitedBlock !== 0n && b.tokensFilled > 0n && (
@@ -365,6 +398,16 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
           ))}
         </div>
       )}
+      {ended && a.held > 0n && (a.graduated ? d.poolBound : true) && (
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <span className="text-zinc-500">{tokens(a.held, 0)} {d.symbol} still in the auction (unsold or unclaimed).</span>
+          <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Burn unsold", {
+            address: d.vault, abi: vowVaultAbi, functionName: "sweepAuction", args: [a.address],
+          })}>
+            Burn unsold tokens
+          </button>
+        </div>
+      )}
       <TxStatus s={tx} />
     </div>
   );
@@ -375,7 +418,24 @@ function PoolPanel({ d }: { d: TokenData }) {
   return (
     <div className="flex flex-wrap items-center gap-6 rounded-xl border border-zinc-200 p-4">
       <Stat label="Pool price" value={p ? `${p.toPrecision(3)} ETH` : "-"} />
-      <Stat label="Pool" value="Uniswap v4, liquidity locked" />
+      <Stat label="Pool" value="Uniswap v4, 0.3% fee, liquidity locked" />
+      {d.pool && <Stat label="Liquidity" value={d.pool.liquidity.toString()} />}
+      {d.pool && (
+        <div className="w-full space-y-1 text-xs text-zinc-500">
+          <div>
+            Pool ID <span className="mono break-all text-zinc-700">{d.pool.poolId}</span>
+          </div>
+          <div className="flex flex-wrap gap-4">
+            <a className="link" href={`${EXPLORER}/token/${d.token}`} target="_blank" rel="noreferrer">Token on Etherscan</a>
+            <a className="link" href={`${EXPLORER}/address/${DEP!.poolManager}#events`} target="_blank" rel="noreferrer">
+              Uniswap v4 PoolManager
+            </a>
+            <a className="link" href={`${EXPLORER}/address/${DEP!.liquidityLock}`} target="_blank" rel="noreferrer">
+              Locked LP position (NFT held by the lock)
+            </a>
+          </div>
+        </div>
+      )}
       <a
         className="btn ml-auto"
         href={`https://app.uniswap.org/swap?chain=sepolia&inputCurrency=ETH&outputCurrency=${d.token}`}

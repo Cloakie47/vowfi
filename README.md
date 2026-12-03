@@ -10,6 +10,7 @@ A creator, human or AI agent, launches a token through Uniswap's Continuous Clea
 
 - The creator's share (for example 10%) is minted straight into a **vault with no owner**. It can only be sold under a public plan: at most 5% per window, announced ahead, sold in small slices, with a price floor. Unsold tokens expire.
 - The rest goes to the auction. Most of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever.
+- Unsold auction tokens and leftover pool tokens are **burned**, so the vault never holds more than the creator's share.
 - The token gets an **ENS name** such as `luna.vowfi.eth`. Its `vow.*` records can only be written by the vault, so any agent can read the plan from the name.
 
 Creators get steady, announced income and cannot be called a rug for following their plan. Traders and their agents can check every rule on chain before they buy.
@@ -20,7 +21,7 @@ Creators get steady, announced income and cannot be called a rug for following t
 - The creator picks a plan at launch. It must be at least as strict as the factory's safe limits, and the plan is part of the creator's signature, so a launch bot cannot swap it.
 - Tightening is instant. Loosening waits (30 days in production) and never goes past the safe limit.
 - Each sale fixes a public payout address. Only ETH is paid out, never tokens.
-- Anyone can sell a due slice and earn a small tip, so keeper agents compete to run the plan.
+- Anyone can sell a due slice and earn a tip (a share of the ETH plus their gas at the base fee, capped at 5%), so keeper agents compete to run the plan.
 - An emergency lane is capped and counts against the next window.
 
 ## How agents take part
@@ -35,6 +36,14 @@ Creators get steady, announced income and cannot be called a rug for following t
 - The live deployment uses a **demo clock**: 48 hours of notice is 2 minutes and 30 days is 10 minutes, so a demo fits in minutes. The site says so on every page.
 - Vowfi can only check wallets it knows about (the creator wallet and payout addresses). Nobody can prove a creator has no other wallets.
 - Planned, not built: moving creator earnings to a private Fairblock balance after a sale; a hosted check endpoint and MCP tool for agents.
+
+## Tested with agents
+
+`test/VowAgents.t.sol` simulates creator, bidder, trader and keeper agents against the real Uniswap and ENS contracts on a Sepolia fork. `web/scripts/agents-live.mjs` runs the same roles with funded test wallets on Sepolia. What we measured and what we changed because of it is in [docs/SIMULATION.md](docs/SIMULATION.md).
+
+## How to check it on Uniswap
+
+Every token page shows the pool ID, the token and the locked LP position, with links to Etherscan. The pool lives in the Uniswap v4 PoolManager (`0xE03A1074c86CFeDd5C142C4F04F1a1536e203543` on Sepolia). The LP position is an NFT held by `VowLiquidityLock`, which has no function to move it.
 
 ## Partner technology
 
@@ -55,7 +64,7 @@ Deployed addresses are in `deployments/sepolia.json`.
 ## Run it
 
 ```
-forge test                      # 12 fork tests against Ethereum Sepolia
+forge test                      # fork tests and the agent simulation against Ethereum Sepolia
 cd web
 npm install
 npm run dev                     # http://localhost:3000

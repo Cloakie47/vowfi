@@ -11,4 +11,6 @@ fs_permissions = [{ access = "read-write", path = "./deployments" }]
 
 [rpc_endpoints]
 sepolia = "https://ethereum-sepolia-rpc.publicnode.com"
+# Tests fork a fixed past block, which needs an archive node; this public gateway serves one.
+sepolia_archive = "https://sepolia.gateway.tenderly.co"
 base_sepolia = "https://sepolia.base.org"

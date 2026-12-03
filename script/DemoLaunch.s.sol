@@ -17,7 +17,6 @@ import {
 ///   forge script script/DemoLaunch.s.sol --rpc-url sepolia --broadcast --slow
 contract DemoLaunch is Script {
     address constant LBP_STRATEGY = 0x95434E898Af471945Cab33D5064d2aC1A6Ba2000;
-    uint128 constant SUPPLY = 1_000_000_000 ether;
     uint16 constant CREATOR_BPS = 1000;
     uint24 constant FEE = 3000;
     int24 constant TICK_SPACING = 60;
@@ -27,6 +26,8 @@ contract DemoLaunch is Script {
         string memory json = vm.readFile(file);
         VowFactory factory = VowFactory(vm.parseJsonAddress(json, ".factory"));
         address lock = vm.parseJsonAddress(json, ".liquidityLock");
+        uint128 SUPPLY = uint128(vm.envOr("SUPPLY_TOKENS", uint256(100_000_000))) * 1e18;
+        uint256 floorSteps = vm.envOr("FLOOR_STEPS", uint256(1)); // 1 step = 1e-8 ETH per token
         string memory name = vm.envOr("NAME", string("Luna"));
         string memory symbol = vm.envOr("SYMBOL", string("LUNA"));
         string memory label = vm.envOr("LABEL", string(""));
@@ -36,6 +37,11 @@ contract DemoLaunch is Script {
         vm.startBroadcast();
         address creator = msg.sender;
         VowVault.Plan memory plan = factory.planLimits();
+        uint16 capBps = uint16(vm.envOr("CAP_BPS", uint256(0))); // optional stricter cap
+        if (capBps != 0) {
+            plan.capBps = capBps;
+            if (plan.emergencyBps > capBps) plan.emergencyBps = capBps;
+        }
         address token = factory.predictToken(name, symbol);
         uint128 allocation = uint128(uint256(SUPPLY) * CREATOR_BPS / 10_000);
         address vault = factory.predictVault(token, creator, FEE, TICK_SPACING, allocation, label, plan);
@@ -52,7 +58,7 @@ contract DemoLaunch is Script {
             claimBlock: endBlock,
             tickSpacing: tick,
             validationHook: address(0),
-            floorPrice: tick * 100,
+            floorPrice: tick * floorSteps,
             requiredCurrencyRaised: minRaise,
             auctionStepsData: abi.encodePacked(bytes8(uint64((uint64(1e7 / blocks) << 40) | blocks)))
         });

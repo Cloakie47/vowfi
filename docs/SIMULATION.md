@@ -1,0 +1,41 @@
+# Agent simulation: what we measured and what we changed
+
+Two runs, December 3, 2026.
+
+1. **Fork simulation** (`test/VowAgents.t.sol`, run with `forge test --mt test_sim -vv`). The real Uniswap and ENS contracts on an Ethereum Sepolia fork, with these agents:
+   - 3 creator agents: one launches directly, one through a launch bot that pays gas using the creator's signature, and one whose minimum raise the market does not reach.
+   - 6 bidder agents.
+   - 4 trader agents that check the safety rules before buying.
+   - 2 keeper agents competing for sale slices.
+   - 1 whale who dumps the token.
+2. **Live run on Sepolia** (`web/scripts/agents-live.mjs`). 8 funded test wallets play creators, bidders and keepers against the deployed contracts. The output is in `deployments/live-run.txt`.
+
+## What the data showed
+
+| Finding | Data | Change |
+|---|---|---|
+| With the old default floor, auctions sold almost nothing, and the creator vault ended up holding about 89% of the supply instead of 10% | LUNA (1B supply, floor 1e-6 ETH): 3.55 ETH raised, 0.7% of auction tokens sold, vault held 497M tokens (allocation 100M) | **Contract:** the vault now burns everything above the creator share (`bindPool`, `burnExcess`, `sweepAuction`). After the change the vault holds exactly 100M, and 893M unsold tokens were burned. **Site:** defaults changed to 100M supply and the lowest floor, and the form shows the ETH needed to sell out |
+| Unsold auction tokens were stuck | Only the tokens recipient (the vault) may call `sweepUnsoldTokens` | **Contract:** `vault.sweepAuction(auction)`, callable by anyone; it burns what arrives |
+| Outbid and partly filled bidders could not get their ETH back through the site | Oversubscribed auction (14.2 ETH bid for 5 ETH of tokens): 2 of 6 bidders needed `exitPartiallyFilledBid`; the site only called `exitBid` | **Site:** reads the auction's checkpoint list and passes the right hints |
+| Bids at or below the clearing price fail | 1 of 18 bids reverted with `BidMustBeAboveClearingPrice` | **Site:** the bid button is disabled with a message until the price is above clearing |
+| Keepers lost money on every slice | Tip was 0.1% of about 0.033 ETH (0.000033 ETH); a slice costs about 350k gas | **Contract:** tip = plan share + keeper gas at the base fee (300k gas), capped at 5% of the slice |
+| Slices were expensive | 352k gas per slice, much of it rewriting all 5 ENS records | **Contract:** a slice now rewrites only `vow.next` and `vow.record`, which brought it down to 271k gas (23% less) |
+| In thin pools the price floor, not the cap, limits a window | LUNA pool (2.8 ETH of liquidity): each slice was capped at 2% price impact (about 25k tokens), and the 10% floor stopped the window after 4.2% (first window) and 2.8% (second) of the announced amount. BOLT pool (12.8 ETH): the full emergency sale sold at 0.15% impact per slice | **Site:** the sale panel shows how many tokens can sell before the floor at today's pool depth. This is the plan working as designed: it protects buyers |
+| A failed auction (minimum not reached) | All bidders got a full refund with `exitBid`. The vault keeps the creator share and has no pool | **Site:** shows "auction missed its minimum: bidders can take their ETH back"; "Create pool" is hidden; anyone can burn the rest |
+| Rule checks held | Over-cap announcement, a non-creator announcement, a sale during the notice period, a second keeper inside the slice gap, the creator holding tokens outside the vault, a relayer swapping the signed plan: all refused | none needed |
+
+## Gas (fork, Sepolia contracts)
+
+| Step | Gas |
+|---|---|
+| Launch (token, vault, auction, ENS name) | 10.7M (9.3M without an ENS name) |
+| Bid | 313k |
+| Create pool (`migrate`) | 560k to 580k |
+| Bind pool (includes burning the excess) | 280k to 340k |
+| Announce sale | 445k |
+| Sale slice | 271k (was 352k) |
+
+## Not changed, noted
+
+- Launch gas is high because one transaction deploys the token, the vault, the auction and an ENS name with its own resolver. That is fine on testnet and on L2s; on mainnet it would need a cheaper vault (a clone).
+- Pool depth decides how fast a creator can sell. A creator who wants steady income should raise more in the auction, or accept slower sales.

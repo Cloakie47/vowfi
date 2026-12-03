@@ -54,10 +54,10 @@ export function LaunchForm() {
   const [description, setDescription] = useState("");
   const [image, setImage] = useState("");
   const [website, setWebsite] = useState("");
-  const [supply, setSupply] = useState("1000000000");
+  const [supply, setSupply] = useState("100000000");
   const [creatorPct, setCreatorPct] = useState(10);
   const [blocks, setBlocks] = useState(100);
-  const [floor, setFloor] = useState("0.000001");
+  const [floor, setFloor] = useState("0.00000001");
   const [minRaise, setMinRaise] = useState("0.01");
   const [plan, setPlan] = useState<Plan | null>(null);
 
@@ -154,6 +154,17 @@ export function LaunchForm() {
         <Field label="Floor price (ETH per token)"><input className="input" value={floor} onChange={(e) => setFloor(e.target.value)} /></Field>
         <Field label="Minimum raise (ETH)"><input className="input" value={minRaise} onChange={(e) => setMinRaise(e.target.value)} /></Field>
         <p className="text-xs text-zinc-500 md:col-span-3">
+          {(() => {
+            const forSale = (Number(supply) * (60 - creatorPct)) / 100;
+            const sellout = forSale * Number(floor || 0);
+            return (
+              <>
+                <b>{forSale.toLocaleString()}</b> tokens are auctioned. Selling all of them at the floor raises{" "}
+                <b>{sellout.toLocaleString(undefined, { maximumSignificantDigits: 3 })} ETH</b>; anything unsold is burned, so
+                the creator never ends up with more than their share.{" "}
+              </>
+            );
+          })()}
           80% of the raise goes into a Uniswap v4 pool whose liquidity is locked forever. If the minimum is not met,
           bidders get their ETH back.
         </p>

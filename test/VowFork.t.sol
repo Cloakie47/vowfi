@@ -100,7 +100,8 @@ contract VowForkTest is Test {
     address bidder = makeAddr("bidder");
 
     function setUp() public {
-        vm.createSelectFork("sepolia");
+        // Pinned before the live vowfi.eth registration, so the test can register it again.
+        vm.createSelectFork("sepolia_archive", 12_263_000);
         lock = new VowLiquidityLock();
         ens = new VowEns(IVerifiableFactory(VERIFIABLE_FACTORY), USER_REGISTRY_IMPL, RESOLVER_IMPL, 7);
         _registerParent();

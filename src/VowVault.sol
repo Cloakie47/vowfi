@@ -16,6 +16,10 @@ import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 
+interface ISweepable {
+    function sweepUnsoldTokens() external;
+}
+
 interface ITextResolver {
     function setText(bytes calldata name, string calldata key, string calldata value) external;
 }
@@ -95,6 +99,14 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     uint256 public totalSold;
     uint256 public totalExpired;
     uint256 public totalEthToCreator;
+    uint256 public totalBurned; // unsold auction and leftover pool tokens, burned so the vault never holds more than the creator's share
+
+    /// Where excess tokens go. The token has no burn function, so they are sent to this unspendable address.
+    address public constant BURN = 0x000000000000000000000000000000000000dEaD;
+    /// Gas a keeper spends on one slice, used to cover their cost at the current base fee.
+    uint256 public constant KEEPER_GAS = 300_000;
+    /// The gas cover is never more than this share of the slice's ETH.
+    uint256 public constant MAX_GAS_TIP_BPS = 500;
 
     // ---------------------------------------------------------------- events
 
@@ -110,6 +122,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     event CapLoosenRequested(uint16 newBps, uint64 effectiveAt);
     event CapLoosened(uint16 oldBps, uint16 newBps);
     event ProceedsReleased(uint256 amount);
+    event ExcessBurned(uint256 amount);
 
     // ---------------------------------------------------------------- errors
 
@@ -216,6 +229,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         _key = la >= lb ? a : b;
         poolBound = true;
         emit PoolBound(_key.toId(), address(_key.hooks));
+        _burnExcess();
         publish();
     }
 
@@ -332,13 +346,14 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         current.lastSlice = uint64(block.timestamp);
         totalSold += sold;
 
-        uint256 tip = ethOut * _plan.tipBps / 10_000;
+        // Tip = plan share plus the keeper's gas at the current base fee (capped), so running a slice never costs a keeper money.
+        uint256 tip = ethOut * _plan.tipBps / 10_000 + Math.min(block.basefee * KEEPER_GAS, ethOut * MAX_GAS_TIP_BPS / 10_000);
         uint256 toCreator = ethOut - tip;
         totalEthToCreator += toCreator;
         _sendEth(w.payTo, toCreator);
         if (tip > 0) _sendEth(msg.sender, tip);
         emit SliceExecuted(windowsOpened, msg.sender, sold, toCreator, tip, w.payTo);
-        publish();
+        _publishState();
     }
 
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
@@ -397,6 +412,31 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
 
     /// @notice Forward ETH that arrived from the launch (the creator's capped share of the auction
     ///         raise) to the creator. Sale proceeds never sit here: they are paid out per slice.
+    /// Anyone can burn tokens the vault holds above the creator's remaining share (unsold auction tokens,
+    /// leftover pool reserve). After this the vault holds exactly allocation - totalSold.
+    function burnExcess() external nonReentrant {
+        _burnExcess();
+        _publishState();
+    }
+
+    /// The auction only lets its tokens recipient (this vault) sweep unsold tokens. Anyone can trigger it;
+    /// whatever arrives is burned. Calling a wrong address does nothing useful: the vault gives no approvals.
+    function sweepAuction(address auction) external nonReentrant {
+        ISweepable(auction).sweepUnsoldTokens();
+        _burnExcess();
+        _publishState();
+    }
+
+    function _burnExcess() internal {
+        uint256 keep = allocation - totalSold;
+        uint256 bal = token.balanceOf(address(this));
+        if (bal <= keep) return;
+        uint256 excess = bal - keep;
+        totalBurned += excess;
+        token.safeTransfer(BURN, excess);
+        emit ExcessBurned(excess);
+    }
+
     function releaseProceeds() external nonReentrant {
         uint256 bal = address(this).balance;
         if (bal == 0) return;
@@ -423,6 +463,12 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
                 uint256(maxCapBps).toString(), " bps"
             )
         );
+        _publishState();
+    }
+
+    /// The records that change on every sale: next window and running totals.
+    function _publishState() internal {
+        if (address(resolver) == address(0)) return;
         _set(
             "vow.next",
             current.end == 0
@@ -437,7 +483,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
             "vow.record",
             string.concat(
                 "windows ", windowsOpened.toString(), "; sold ", totalSold.toString(), "; expired ",
-                totalExpired.toString(), "; held ", token.balanceOf(address(this)).toString()
+                totalExpired.toString(), "; burned ", totalBurned.toString(), "; held ",
+                token.balanceOf(address(this)).toString()
             )
         );
     }
