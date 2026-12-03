@@ -10,6 +10,8 @@ A creator, human or AI agent, launches a token through Uniswap's Continuous Clea
 
 - The creator's share (for example 10%) is minted straight into a **vault with no owner**. It can only be sold under a public plan: at most 5% per window, announced ahead, sold in small slices, with a price floor. Unsold tokens expire.
 - The rest goes to the auction. 80 to 100% of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever; the creator picks how much (0 to 20%) they take up front, and the page shows it.
+- The pool runs **VowHook**, our Uniswap v4 hook. Only Uniswap's launcher can create a Vowfi pool. Buys pay 0.3%. Selling pays 1% while the creator has a sale announced or running, so selling just ahead of a known sale costs more.
+- The pool's **trading fees** can be collected by anyone: the ETH goes to the creator, so creators can earn from trading instead of selling, and the token side is burned. The liquidity itself never moves.
 - Unsold auction tokens and leftover pool tokens are **burned**, so the vault never holds more than the creator's share.
 - The token gets an **ENS name** such as `luna.vowfi.eth`. Its `vow.*` records can only be written by the vault, so any agent can read the plan from the name.
 
@@ -23,6 +25,7 @@ Creators get steady, announced income and cannot be called a rug for following t
 - Tightening is instant. Loosening waits (30 days in production) and never goes past the safe limit.
 - Each sale fixes a public payout address. Only ETH is paid out, never tokens.
 - It is an open market, so anyone may buy. The creator's own wallet may buy at most 5% of its auction (a Uniswap CCA validation hook enforced by the factory), and every token page lists all holders with labels and percentages, so concentration is visible to everyone.
+- Buyer agents get a checked buy in one call: `prepare_buy` (MCP) or `/api/prepare-buy` runs the safety check, quotes the exact Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction to sign.
 - Anyone can sell a due slice and earn a tip (a share of the ETH plus their gas at the base fee, capped at 5%), so keeper agents compete to run the plan.
 - An emergency lane is capped and counts against the next window.
 
@@ -50,15 +53,15 @@ Tools: `check_token` (verdict pass, caution or fail with reasons, plan, next sal
 
 ## Tested with agents
 
-`test/VowAgents.t.sol` simulates creator, bidder, trader and keeper agents against the real Uniswap and ENS contracts on a Sepolia fork. `web/scripts/agents-live.mjs` runs the same roles with funded test wallets on Sepolia. `test/VowCreatorAttacks.t.sol` tries 14 things a bad creator might do (sell early, dump a window, abuse the emergency lane, pull liquidity, crash or pump the price, bind the vault to a pool they control, sell leftovers later). What we measured and what we changed because of it is in [docs/SIMULATION.md](docs/SIMULATION.md).
+`test/VowAgents.t.sol` simulates creator, bidder, trader and keeper agents against the real Uniswap and ENS contracts on a Sepolia fork. `web/scripts/agents-live.mjs` runs the same roles with funded test wallets on Sepolia. `test/VowHookFees.t.sol` checks the hook's fee rule and fee collection. `test/VowCreatorAttacks.t.sol` tries 14 things a bad creator might do (sell early, dump a window, abuse the emergency lane, pull liquidity, crash or pump the price, bind the vault to a pool they control, sell leftovers later). What we measured and what we changed because of it is in [docs/SIMULATION.md](docs/SIMULATION.md).
 
 ## How to check it on Uniswap
 
-Every token page shows the pool ID, the token and the locked LP position, with links to Etherscan. The pool lives in the Uniswap v4 PoolManager (`0xE03A1074c86CFeDd5C142C4F04F1a1536e203543` on Sepolia). The LP position is an NFT held by `VowLiquidityLock`, which has no function to move it.
+Every token page shows the pool ID, the token and the locked LP position, with links to Etherscan. The pool lives in the Uniswap v4 PoolManager (`0xE03A1074c86CFeDd5C142C4F04F1a1536e203543` on Sepolia). The LP position is an NFT held by `VowLiquidityLock`, which has no function to move it or its liquidity; it can only collect the position's trading fees.
 
 ## Partner technology
 
-- **Uniswap:** Liquidity Launcher, Continuous Clearing Auction, LBP strategy and a v4 pool. Plan sales swap directly through the v4 PoolManager.
+- **Uniswap:** Liquidity Launcher, Continuous Clearing Auction (with the factory as its bid validation hook), LBP strategy, a v4 pool with our own hook (VowHook, dynamic fees), v4 PositionManager fee collection, V4Quoter and the Universal Router for agent buys. Plan sales swap directly through the v4 PoolManager. The Uniswap Trading API is used for a comparison quote when `UNISWAP_API_KEY` is set.
 - **ENS:** ENSv2 on Sepolia. Vowfi owns a subregistry under `vowfi.eth` and gives each name its own resolver where only the vault may write `vow.*` keys.
 
 ## Code
@@ -66,7 +69,9 @@ Every token page shows the pool ID, the token and the locked LP position, with l
 - `src/VowFactory.sol` launches the token, vault, auction and ENS name in one transaction and checks the auction config so no token reaches the creator outside the plan.
 - `src/VowVault.sol` holds the creator share and runs the selling plan.
 - `src/VowEns.sol` creates `<label>.vowfi.eth` with vault-only records.
-- `src/VowLiquidityLock.sol` holds the pool position forever.
+- `src/VowLiquidityLock.sol` holds the pool position forever and collects its fees (ETH to the creator, tokens burned).
+- `src/VowHook.sol` is the Uniswap v4 hook on every Vowfi pool.
+- `web/lib/buy.ts` builds checked buys through Uniswap.
 - `test/VowFork.t.sol` runs everything against the real Uniswap and ENS contracts on a Sepolia fork.
 - `web/` is the Next.js site (wagmi and viem).
 

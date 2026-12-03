@@ -6,6 +6,8 @@ import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {VowVault, ITextResolver} from "../src/VowVault.sol";
 import {VowFactory} from "../src/VowFactory.sol";
+import {VowHook} from "../src/VowHook.sol";
+import {HookMiner} from "../script/HookMiner.sol";
 import {VowLiquidityLock} from "../src/VowLiquidityLock.sol";
 import {VowEns, IVerifiableFactory, IPermissionedResolverV2} from "../src/VowEns.sol";
 import {
@@ -88,12 +90,13 @@ contract VowForkTest is Test {
 
     uint128 constant SUPPLY = 1_000_000_000 ether;
     uint16 constant CREATOR_BPS = 1000; // 10%
-    uint24 constant FEE = 3000;
+    uint24 constant FEE = 0x800000;
     int24 constant TICK_SPACING = 60;
     uint64 constant AUCTION_BLOCKS = 100;
 
     VowFactory factory;
     VowLiquidityLock lock;
+    VowHook hook;
     VowEns ens;
     string label_ = "";
     address creator = makeAddr("creator");
@@ -103,7 +106,12 @@ contract VowForkTest is Test {
     function setUp() public {
         // Pinned before the live vowfi.eth registration, so the test can register it again.
         vm.createSelectFork("sepolia_archive", 12_263_000);
-        lock = new VowLiquidityLock();
+        lock = new VowLiquidityLock(address(this));
+        bytes memory hookInit =
+            abi.encodePacked(type(VowHook).creationCode, abi.encode(IPoolManager(POOL_MANAGER), LBP_STRATEGY, address(this)));
+        (bytes32 hookSalt, address hookAddr) = HookMiner.find(address(this), hookInit);
+        hook = new VowHook{salt: hookSalt}(IPoolManager(POOL_MANAGER), LBP_STRATEGY, address(this));
+        require(address(hook) == hookAddr, "hook address");
         ens = new VowEns(IVerifiableFactory(VERIFIABLE_FACTORY), USER_REGISTRY_IMPL, RESOLVER_IMPL, 7);
         _registerParent();
         factory = new VowFactory(
@@ -114,10 +122,13 @@ contract VowForkTest is Test {
             IPoolManager(POOL_MANAGER),
             address(lock),
             POSITION_MANAGER,
+            address(hook),
             ens,
             _plan()
         );
         ens.setFactory(address(factory));
+        lock.setFactory(address(factory));
+        hook.setFactory(address(factory));
     }
 
     /// Register vowfi.eth on the ENSv2 Sepolia registrar, pointing at our subregistry and resolver.
@@ -191,7 +202,7 @@ contract VowForkTest is Test {
             reservedTokenAmountForLP: SUPPLY * 40 / 100,
             recipient: vault,
             positionRecipient: address(lock),
-            poolParameters: PoolParameters({fee: FEE, tickSpacing: TICK_SPACING, hook: address(0)}),
+            poolParameters: PoolParameters({fee: FEE, tickSpacing: TICK_SPACING, hook: address(hook)}),
             positionDefinitions: abi.encode(new PositionDefinition[](0)),
             lpAllocationSchedule: abi.encode(brackets)
         });

@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {BeforeSwapDelta, BeforeSwapDeltaLibrary} from "@uniswap/v4-core/src/types/BeforeSwapDelta.sol";
+import {LPFeeLibrary} from "@uniswap/v4-core/src/libraries/LPFeeLibrary.sol";
+
+interface IVowFactoryLookup {
+    function vaultOf(address token) external view returns (address);
+}
+
+interface IVowVaultWindow {
+    function windowActive() external view returns (bool);
+}
+
+/// @title VowHook
+/// @notice The Uniswap v4 hook on every Vowfi pool. It makes the pool itself follow the creator's vow:
+///         - Only the Uniswap LBP strategy can create a Vowfi pool, so nobody can create the pool
+///           first and get the vault bound to liquidity they control.
+///         - Normal swap fee 0.3%. While a creator sale is announced or running, anyone selling the
+///           token pays 1% instead. Selling just ahead of a known sale gets more expensive, and the
+///           extra fee is paid in the token, which the Vowfi lock burns when fees are collected.
+///           The vault's own slices and every buy keep the 0.3% fee.
+/// @dev Implements the Liquidity Launcher's IInitializerHook (ERC165 + `authorized()`), so the LBP
+///      strategy accepts it as `poolParameters.hook`. Pools use the dynamic-fee flag; the fee is set
+///      on every swap. The factory is set once, right after deployment, by the deployer.
+contract VowHook {
+    uint24 public constant BASE_FEE = 3000; // 0.3%
+    uint24 public constant WINDOW_SELL_FEE = 10_000; // 1%
+
+    IPoolManager public immutable poolManager;
+    address public immutable authorized; // the Uniswap LBP strategy: the only address that may create a Vowfi pool
+    address public immutable deployer;
+    address public factory;
+
+    error NotPoolManager();
+    error InvalidInitializer(address caller, address expected);
+    error NotVowfiPool();
+    error AlreadySet();
+    error NotDeployer();
+
+    constructor(IPoolManager _poolManager, address _authorized, address _deployer) {
+        poolManager = _poolManager;
+        authorized = _authorized;
+        deployer = _deployer;
+    }
+
+    function setFactory(address f) external {
+        if (msg.sender != deployer) revert NotDeployer();
+        if (factory != address(0)) revert AlreadySet();
+        factory = f;
+    }
+
+    modifier onlyPoolManager() {
+        if (msg.sender != address(poolManager)) revert NotPoolManager();
+        _;
+    }
+
+    /// @notice ERC165: the Liquidity Launcher checks for IInitializerHook (its only function is `authorized()`).
+    function supportsInterface(bytes4 id) external pure returns (bool) {
+        return id == this.authorized.selector || id == 0x01ffc9a7;
+    }
+
+    function beforeInitialize(address sender, PoolKey calldata key, uint160) external view onlyPoolManager returns (bytes4) {
+        if (sender != authorized) revert InvalidInitializer(sender, authorized);
+        if (
+            key.fee != LPFeeLibrary.DYNAMIC_FEE_FLAG || Currency.unwrap(key.currency0) != address(0)
+                || IVowFactoryLookup(factory).vaultOf(Currency.unwrap(key.currency1)) == address(0)
+        ) revert NotVowfiPool();
+        return IHooks.beforeInitialize.selector;
+    }
+
+    function beforeSwap(address sender, PoolKey calldata key, IPoolManager.SwapParams calldata params, bytes calldata)
+        external
+        view
+        onlyPoolManager
+        returns (bytes4, BeforeSwapDelta, uint24)
+    {
+        return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, feeFor(sender, key, params.zeroForOne) | LPFeeLibrary.OVERRIDE_FEE_FLAG);
+    }
+
+    /// @notice The fee a swap pays right now. currency0 is ETH, so a token sale is oneForZero.
+    function feeFor(address sender, PoolKey calldata key, bool zeroForOne) public view returns (uint24) {
+        if (zeroForOne) return BASE_FEE; // buying the token
+        address vault = IVowFactoryLookup(factory).vaultOf(Currency.unwrap(key.currency1));
+        if (sender == vault || vault == address(0)) return BASE_FEE;
+        return IVowVaultWindow(vault).windowActive() ? WINDOW_SELL_FEE : BASE_FEE;
+    }
+}

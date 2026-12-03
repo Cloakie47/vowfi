@@ -39,7 +39,17 @@ const note = (...a) => {
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function send(name, req) {
+async function send(name, req, tries = 3) {
+  const r = await sendOnce(name, req);
+  // Public RPCs sometimes drop a request; a real revert has a message, a dropped request does not.
+  if (!r.ok && tries > 1 && (!r.err || r.err === "undefined" || /timeout|fetch|rate|429/i.test(r.err))) {
+    await sleep(3000);
+    return send(name, req, tries - 1);
+  }
+  return r;
+}
+
+async function sendOnce(name, req) {
   const w = wallet(name);
   try {
     const { request } = await pc.simulateContract({ ...req, account: w.account });
@@ -216,7 +226,18 @@ await Promise.all([runWindow(A, "LUNA"), runWindow(B, "BOLT")]);
 for (const [t, label] of [[A, "LUNA"], [B, "BOLT"]]) {
   note(`  ${label} payout address received ${formatEther(await pc.getBalance({ address: t.payTo }))} ETH`);
 }
+note("== Trading fees from the locked liquidity (anyone can collect: ETH to the creator, tokens burned)");
+const lockAbi = parseAbi(["function collectFees(uint256) returns (uint256, uint256)", "function ethFeesPaid(address) view returns (uint256)", "function tokenFeesBurned(address) view returns (uint256)"]);
+for (const [t, label] of [[A, "LUNA"], [B, "BOLT"]]) {
+  const id = await pc.readContract({ address: t.vault, abi: vowVaultAbi, functionName: "lpTokenIdLocked" });
+  const c = await send("KEEPER_2", { address: dep.liquidityLock, abi: lockAbi, functionName: "collectFees", args: [id] });
+  const [e, b] = await Promise.all([
+    pc.readContract({ address: dep.liquidityLock, abi: lockAbi, functionName: "ethFeesPaid", args: [t.token] }),
+    pc.readContract({ address: dep.liquidityLock, abi: lockAbi, functionName: "tokenFeesBurned", args: [t.token] }),
+  ]);
+  note(`  ${label} collectFees: ${c.ok ? "ok gas " + c.gas : "FAILED " + c.err}; ETH to creator ${formatEther(e)}, tokens burned ${formatEther(b)}`);
+}
 for (const k of ["KEEPER_1", "KEEPER_2"]) note(`  ${k} balance ${formatEther(await pc.getBalance({ address: env[k] }))} ETH`);
 
-writeFileSync(new URL("../../deployments/live-run.txt", import.meta.url), log.join("\n") + "\n");
-note("written deployments/live-run.txt");
+writeFileSync(new URL("../../deployments/live-run-latest.txt", import.meta.url), log.join("\n") + "\n");
+note("written deployments/live-run-latest.txt");

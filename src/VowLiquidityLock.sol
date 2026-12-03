@@ -1,13 +1,96 @@
 // SPDX-License-Identifier: MIT
 pragma solidity 0.8.26;
 
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+
+interface ILockFactory {
+    function vaultOf(address token) external view returns (address);
+    function positionManager() external view returns (address);
+}
+
+interface ILockVault {
+    function creator() external view returns (address);
+}
+
+interface ILockPositionManager {
+    function ownerOf(uint256 id) external view returns (address);
+    function getPoolAndPositionInfo(uint256 id) external view returns (PoolKey memory, uint256);
+    function modifyLiquidities(bytes calldata unlockData, uint256 deadline) external payable;
+}
+
 /// @title VowLiquidityLock
 /// @notice Receives the Uniswap v4 LP position NFTs from every Vowfi launch and holds them forever.
-///         It has no function that can move, burn or withdraw a position. Pool liquidity cannot be
-///         pulled by the creator, by Vowfi or by anyone else.
-/// @dev Swap fees earned by locked positions also stay locked in this version (stated in the README).
-contract VowLiquidityLock {
+///         It has no function that can move, burn or withdraw a position or its liquidity.
+///         Anyone can collect the swap fees a position has earned: the ETH goes to the token's
+///         creator (income from trading, not from selling) and the token side is burned.
+contract VowLiquidityLock is ReentrancyGuard {
+    using SafeERC20 for IERC20;
+
+    address public constant BURN = 0x000000000000000000000000000000000000dEaD;
+    uint8 internal constant DECREASE_LIQUIDITY = 0x01;
+    uint8 internal constant TAKE_PAIR = 0x11;
+
+    address public immutable deployer;
+    address public factory;
+
+    mapping(address token => uint256) public ethFeesPaid;
+    mapping(address token => uint256) public tokenFeesBurned;
+
+    event FeesCollected(address indexed token, uint256 indexed lpTokenId, address indexed creator, uint256 eth, uint256 tokensBurned);
+
+    error AlreadySet();
+    error NotDeployer();
+    error NotVowfiPosition();
+    error EthTransferFailed();
+
+    constructor(address _deployer) {
+        deployer = _deployer;
+    }
+
+    function setFactory(address f) external {
+        if (msg.sender != deployer) revert NotDeployer();
+        if (factory != address(0)) revert AlreadySet();
+        factory = f;
+    }
+
     function onERC721Received(address, address, uint256, bytes calldata) external pure returns (bytes4) {
         return this.onERC721Received.selector;
+    }
+
+    receive() external payable {}
+
+    /// @notice Collect the swap fees of a locked position. Liquidity is untouched (decrease by 0).
+    function collectFees(uint256 lpTokenId) external nonReentrant returns (uint256 eth, uint256 tokens) {
+        ILockPositionManager pm = ILockPositionManager(ILockFactory(factory).positionManager());
+        if (pm.ownerOf(lpTokenId) != address(this)) revert NotVowfiPosition();
+        (PoolKey memory k,) = pm.getPoolAndPositionInfo(lpTokenId);
+        address token = Currency.unwrap(k.currency1);
+        address vault = ILockFactory(factory).vaultOf(token);
+        if (Currency.unwrap(k.currency0) != address(0) || vault == address(0)) revert NotVowfiPosition();
+
+        uint256 ethBefore = address(this).balance;
+        uint256 tokBefore = IERC20(token).balanceOf(address(this));
+        bytes[] memory params = new bytes[](2);
+        params[0] = abi.encode(lpTokenId, uint256(0), uint128(0), uint128(0), bytes(""));
+        params[1] = abi.encode(k.currency0, k.currency1, address(this));
+        pm.modifyLiquidities(abi.encode(abi.encodePacked(DECREASE_LIQUIDITY, TAKE_PAIR), params), block.timestamp);
+        eth = address(this).balance - ethBefore;
+        tokens = IERC20(token).balanceOf(address(this)) - tokBefore;
+
+        address creator = ILockVault(vault).creator();
+        if (tokens > 0) {
+            tokenFeesBurned[token] += tokens;
+            IERC20(token).safeTransfer(BURN, tokens);
+        }
+        if (eth > 0) {
+            ethFeesPaid[token] += eth;
+            (bool ok,) = creator.call{value: eth}("");
+            if (!ok) revert EthTransferFailed();
+        }
+        emit FeesCollected(token, lpTokenId, creator, eth, tokens);
     }
 }

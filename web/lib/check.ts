@@ -66,6 +66,12 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
       : a && !a.graduated ? "Auction missed its minimum raise: bidders can take their ETH back." : "Auction ended; the pool is not created yet." });
   } else {
     r.push({ level: "pass", code: "liquidity_locked", text: "Uniswap v4 pool liquidity is held forever by the Vowfi lock." });
+    if (d.fees?.hooked) {
+      r.push({ level: "pass", code: "vow_hook", text: `Pool uses VowHook: only Uniswap's launcher could create it; buys pay 0.3%, and selling pays 1% while a creator sale is announced or running (now ${d.fees.sellFeeBps / 100}%).` });
+    }
+    if (d.fees) {
+      r.push({ level: "info", code: "fees", text: `Trading fees collected so far: ${formatEther(d.fees.ethToCreator)} ETH to the creator, ${tok(d.fees.tokensBurned)} ${d.symbol} burned. Anyone can call collectFees(${d.fees.lpTokenId}) on the lock.` });
+    }
   }
   r.push(d.upfrontBps === 0
     ? { level: "pass", code: "upfront", text: "Creator took nothing from the raise up front; all of it seeded the pool." }
@@ -127,7 +133,10 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     sale,
     pool: d.pool
       ? {
-          id: d.pool.poolId, liquidity: d.pool.liquidity.toString(), ethPerToken: price ?? null, fee: "0.3%",
+          id: d.pool.poolId, liquidity: d.pool.liquidity.toString(), ethPerToken: price ?? null,
+          hook: d.pool.key.hooks, buyFee: "0.3%", sellFeeNow: d.fees ? `${d.fees.sellFeeBps / 100}%` : null,
+          lpTokenId: d.fees?.lpTokenId.toString() ?? null,
+          feesCollected: d.fees ? { ethToCreator: d.fees.ethToCreator.toString(), tokensBurned: d.fees.tokensBurned.toString() } : null,
           uniswap: `https://app.uniswap.org/explore/pools/ethereum_sepolia/${d.pool.poolId}`,
         }
       : null,
@@ -137,7 +146,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
       page: `${SITE}/t/${d.token}`, token: `${EXPLORER}/token/${d.token}`, vault: `${EXPLORER}/address/${d.vault}`,
       ens: d.ensName ? `https://sepolia.app.ens.domains/${d.ensName}` : null,
     },
-    contracts: { factory: DEP!.factory, vault: d.vault, auction: d.auction?.address ?? null, poolManager: DEP!.poolManager },
+    contracts: { factory: DEP!.factory, poolHook: DEP!.poolHook, liquidityLock: DEP!.liquidityLock, universalRouter: DEP!.universalRouter, vault: d.vault, auction: d.auction?.address ?? null, poolManager: DEP!.poolManager },
     checkedAtBlock: Number(d.block.number),
   };
 }

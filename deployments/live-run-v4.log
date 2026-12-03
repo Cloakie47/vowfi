@@ -10,3 +10,7 @@ LUNA auction 0xeB63c6FA72f2FdC4D2E4BC9dc87F8a4E1aD3b39F ends 12263772; BOLT auct
   BIDDER_3 bids 0.1 ETH on BOLT at max 20 steps: ok gas 1641531
 == Creator agent buys in its own auction (wallet cap 5% of the auction)
   LUNA creator wallet may bid up to 0.024999999999999999 ETH
+  CREATOR_A bids 0.014999999999999999 ETH on LUNA at max 3 steps: ok gas 1238934
+  CREATOR_A bids 0.014999999999999999 ETH on LUNA (over the cap, must fail) at max 3 steps: FAILED The contract function "submitBid" reverted with the following signature:
+  BIDDER_3 bids 0.2 ETH on LUNA at max 10 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_2 bids 0.05 ETH on BOLT at max 3 steps: ok gas 1357286

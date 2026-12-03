@@ -13,6 +13,9 @@ export type Deployment = {
   lbpStrategy: Address;
   poolManager: Address;
   positionManager: Address;
+  poolHook: Address;
+  universalRouter: Address;
+  v4Quoter: Address;
 };
 
 const all = deployments as Record<string, Deployment>;
@@ -28,7 +31,7 @@ export const ENS_PARENT = "vowfi.eth";
 export const EXPLORER = "https://sepolia.etherscan.io";
 
 // Launch defaults (same as script/DemoLaunch.s.sol)
-export const POOL_FEE = 3000;
+export const POOL_FEE = 0x800000; // dynamic: VowHook sets 0.3%, or 1% for other sellers while a creator sale is announced or running
 export const POOL_TICK_SPACING = 60;
 export const LP_RESERVE_BPS = 4000n; // 40% of supply reserved for pool liquidity
 export const LP_RATE = 8_000_000; // 80% of the raise goes into pool liquidity

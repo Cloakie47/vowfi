@@ -6,6 +6,8 @@ import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
 import {VowVault} from "../src/VowVault.sol";
 import {VowFactory} from "../src/VowFactory.sol";
 import {VowLiquidityLock} from "../src/VowLiquidityLock.sol";
+import {VowHook} from "../src/VowHook.sol";
+import {HookMiner} from "./HookMiner.sol";
 import {VowEns, IVerifiableFactory} from "../src/VowEns.sol";
 import {ILiquidityLauncher, IUERC20Factory} from "../src/interfaces/IUniswapLaunch.sol";
 
@@ -48,7 +50,13 @@ contract Deploy is Script {
         uint256 ensSalt = vm.envOr("ENS_SALT", uint256(1));
 
         vm.startBroadcast();
-        VowLiquidityLock lock = new VowLiquidityLock();
+        address me = msg.sender;
+        VowLiquidityLock lock = new VowLiquidityLock(me);
+        bytes memory hookInit =
+            abi.encodePacked(type(VowHook).creationCode, abi.encode(IPoolManager(POOL_MANAGER), LBP_STRATEGY, me));
+        (bytes32 hookSalt, address hookAddr) = HookMiner.find(CREATE2_FACTORY, hookInit);
+        VowHook hook = new VowHook{salt: hookSalt}(IPoolManager(POOL_MANAGER), LBP_STRATEGY, me);
+        require(address(hook) == hookAddr, "hook address");
         VowEns ens = new VowEns(IVerifiableFactory(VERIFIABLE_FACTORY), USER_REGISTRY_IMPL, RESOLVER_IMPL, ensSalt);
         VowFactory factory = new VowFactory(
             ILiquidityLauncher(LAUNCHER),
@@ -58,10 +66,13 @@ contract Deploy is Script {
             IPoolManager(POOL_MANAGER),
             address(lock),
             POSITION_MANAGER,
+            address(hook),
             ens,
             limits(demo)
         );
         ens.setFactory(address(factory));
+        lock.setFactory(address(factory));
+        hook.setFactory(address(factory));
         vm.stopBroadcast();
 
         string memory o = "deploy";
@@ -75,6 +86,9 @@ contract Deploy is Script {
         vm.serializeAddress(o, "launcher", LAUNCHER);
         vm.serializeAddress(o, "lbpStrategy", LBP_STRATEGY);
         vm.serializeAddress(o, "positionManager", POSITION_MANAGER);
+        vm.serializeAddress(o, "poolHook", address(hook));
+        vm.serializeAddress(o, "universalRouter", 0x7E4f6c5e954Da5c61B3423D81E2277431Ac043f3);
+        vm.serializeAddress(o, "v4Quoter", 0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244);
         string memory json = vm.serializeAddress(o, "poolManager", POOL_MANAGER);
         string memory file = vm.envOr("DEPLOYMENTS_FILE", string("deployments/sepolia.json"));
         vm.writeJson(json, file);

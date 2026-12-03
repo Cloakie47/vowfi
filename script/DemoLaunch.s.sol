@@ -18,7 +18,7 @@ import {
 contract DemoLaunch is Script {
     address constant LBP_STRATEGY = 0x95434E898Af471945Cab33D5064d2aC1A6Ba2000;
     uint16 constant CREATOR_BPS = 1000;
-    uint24 constant FEE = 3000;
+    uint24 constant FEE = 0x800000; // dynamic: VowHook sets the fee on every swap
     int24 constant TICK_SPACING = 60;
 
     function run() external {
@@ -73,7 +73,7 @@ contract DemoLaunch is Script {
             reservedTokenAmountForLP: SUPPLY * 40 / 100,
             recipient: vault,
             positionRecipient: lock,
-            poolParameters: PoolParameters({fee: FEE, tickSpacing: TICK_SPACING, hook: address(0)}),
+            poolParameters: PoolParameters({fee: FEE, tickSpacing: TICK_SPACING, hook: vm.parseJsonAddress(json, ".poolHook")}),
             positionDefinitions: abi.encode(new PositionDefinition[](0)),
             lpAllocationSchedule: abi.encode(brackets)
         });

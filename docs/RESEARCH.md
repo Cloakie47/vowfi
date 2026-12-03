@@ -24,9 +24,9 @@ Research of December 3, 2026, read together with our simulation data ([SIMULATIO
 | # | Drawback | Fix now (Dec 4) | Fix later |
 |---|---|---|---|
 | 1 | The creator can bid in the auction from other wallets and then sell those tokens freely | **Built:** it is an open market, so we do not block buyers. The factory is the auction's validation hook and caps the creator's own wallet at 5% of the auction, and every token page and `check_token` list all holders with labels and percentages | Gated bids (proof of personhood or an attestation) |
-| 2 | 20% of the raise goes to the creator on day one with no conditions | **Built:** the creator picks 0 to 20%; it is recorded on chain (`factory.upfrontBps`) and shown on the safety card | Stream it out over time, or pay the creator from pool fees instead |
+| 2 | 20% of the raise goes to the creator on day one with no conditions | **Built:** the creator picks 0 to 20%; it is recorded on chain (`factory.upfrontBps`) and shown on the safety card | **Built (Dec 3):** pool trading fees go to the creator (`lock.collectFees`), so creators can earn from trading instead of selling. Later: stream the up-front share |
 | 3 | In thin pools the price floor stops sales after 3 to 4% of the window | Show "sellable per window" at launch and publish it in ENS (`vow.risk`) | Send part of the pool fees back into liquidity |
-| 4 | Traders can sell ahead of a known sale window, and slices can be sandwiched up to 2% | State the limits honestly in the README | A v4 hook that charges a higher fee when a window opens, or batch or TWAP slices |
+| 4 | Traders can sell ahead of a known sale window, and slices can be sandwiched up to 2% | **Built (Dec 3):** VowHook charges other sellers 1% instead of 0.3% while a sale is announced or running; the vault's slices pay 0.3%. Tested: the same sell got 0.54% less ETH | Sell slices only into incoming buys (hook-matched), or TWAP slices |
 | 5 | A keeper can trade around its own slice | The tip cap limits this | Same as 4 |
 | 6 | Who sets the factory's safe limits | Show in the UI that they are fixed at deployment | None |
 | 7 | Gas: launch costs 10.7M and live bids 1.2M to 1.6M | Note it | Deploy vaults as clones, run on Base or Unichain |
@@ -34,7 +34,7 @@ Research of December 3, 2026, read together with our simulation data ([SIMULATIO
 
 ## Making it agent friendly
 
-**Built:** a hosted MCP server at `https://vowfi-five.vercel.app/api/mcp` with `check_token`, `list_launches`, `keeper_jobs` and `prepare_launch`, the same as plain HTTP endpoints, and a keeper bot (`web/scripts/keeper.mjs`). `prepare_launch` returns EIP-712 data that matches the contract's own `launchDigest` (checked by `web/scripts/check-prepare.mjs`).
+**Built:** a hosted MCP server at `https://vowfi-five.vercel.app/api/mcp` with `check_token`, `prepare_buy` (safety check, then a Uniswap V4Quoter quote and a Universal Router transaction), `list_launches`, `keeper_jobs` and `prepare_launch`, the same as plain HTTP endpoints, and a keeper bot (`web/scripts/keeper.mjs`). `prepare_launch` returns EIP-712 data that matches the contract's own `launchDigest` (checked by `web/scripts/check-prepare.mjs`).
 
 Ideas from the research:
 

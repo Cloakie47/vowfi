@@ -83,7 +83,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     IPoolManager public immutable poolManager;
     address public immutable creator; // receives ETH proceeds and is the only one who can announce
     address public immutable factory;
-    address public immutable lbpStrategy; // the pool hook used if the hookless pool was taken
+    address public immutable poolHook; // VowHook, the only hook a Vowfi pool may use
     uint24 public immutable poolFee;
     int24 public immutable poolTickSpacing;
     uint256 public immutable allocation; // the creator allocation minted into this vault at launch
@@ -161,7 +161,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         IERC20 _token,
         IPoolManager _poolManager,
         address _creator,
-        address _lbpStrategy,
+        address _poolHook,
         uint24 _poolFee,
         int24 _poolTickSpacing,
         uint256 _allocation,
@@ -181,7 +181,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         poolManager = _poolManager;
         creator = _creator;
         factory = msg.sender;
-        lbpStrategy = _lbpStrategy;
+        poolHook = _poolHook;
         poolFee = _poolFee;
         poolTickSpacing = _poolTickSpacing;
         allocation = _allocation;
@@ -228,9 +228,6 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
 
     // ---------------------------------------------------------------- pool binding
 
-    /// @notice Bind the vault to the pool the launch created. Anyone can call once the pool exists.
-    /// @dev The LBP strategy uses the hookless pool unless someone initialized it first, in which
-    ///      case it uses itself as the hook. We bind to whichever of the two holds more liquidity.
     /// @notice Connects the vault to the pool whose liquidity is locked. `lpTokenId` is the Uniswap v4
     ///         position NFT the launch minted to the Vowfi lock (anyone can look it up and call this).
     ///         A pool someone else created for the same pair cannot be bound: its position is not in the lock.
@@ -241,7 +238,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         (PoolKey memory k,) = pm.getPoolAndPositionInfo(lpTokenId);
         if (
             Currency.unwrap(k.currency0) != address(0) || Currency.unwrap(k.currency1) != address(token) || k.fee != poolFee
-                || k.tickSpacing != poolTickSpacing || (address(k.hooks) != address(0) && address(k.hooks) != lbpStrategy)
+                || k.tickSpacing != poolTickSpacing || address(k.hooks) != poolHook
         ) revert NoPool();
         if (pm.getPositionLiquidity(lpTokenId) == 0) revert NoPool();
         _key = k;

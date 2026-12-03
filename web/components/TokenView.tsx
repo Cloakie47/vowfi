@@ -13,6 +13,8 @@ import { loadHolders } from "@/lib/holders";
 import { type TokenData, bidHints, findLockedPosition, loadToken, myBids, sellableBeforeFloor, stageOf } from "@/lib/vow";
 import { Avatar, Bar, StageTag } from "./ui";
 import { useTx } from "@/lib/useTx";
+import { prepareBuy, routerAbi } from "@/lib/buy";
+import { vowLiquidityLockAbi } from "@/lib/abis";
 import { TxStatus } from "./TxStatus";
 import { PlanTable } from "./PlanTable";
 
@@ -106,7 +108,8 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
           <div className="space-y-6">
             <SalePanel d={d} onDone={refresh} />
             {d.auction && <AuctionPanel d={d} onDone={refresh} />}
-            {d.poolBound && <PoolPanel d={d} />}
+            {d.poolBound && <BuyPanel d={d} onDone={refresh} />}
+            {d.poolBound && <PoolPanel d={d} onDone={refresh} />}
             <CreatorPanel d={d} onDone={refresh} />
           </div>
         )}
@@ -432,12 +435,80 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   );
 }
 
-function PoolPanel({ d }: { d: TokenData }) {
+function BuyPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
+  const c = usePublicClient();
+  const tx = useTx(onDone);
+  const [amt, setAmt] = useState("0.01");
+  const [plan, setPlan] = useState<Awaited<ReturnType<typeof prepareBuy>> | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function quote() {
+    setErr("");
+    setPlan(null);
+    setBusy(true);
+    try {
+      setPlan(await prepareBuy(c!, { token: d.token, ethIn: amt }));
+    } catch (e) {
+      setErr(String((e as Error).message ?? e).split("\n")[0]);
+    }
+    setBusy(false);
+  }
+  return (
+    <div className="space-y-3 rounded-xl border border-zinc-200 p-4">
+      <h2 className="text-sm font-semibold">Buy through Uniswap, after the safety check</h2>
+      <div className="flex flex-wrap items-center gap-2">
+        <input className="input w-32" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="ETH" />
+        <span className="text-sm text-zinc-500">ETH</span>
+        <button className="btn-ghost" disabled={busy} onClick={quote}>{busy ? "Checking..." : "Check and quote"}</button>
+        {plan?.ok && (
+          <button className="btn" disabled={tx.busy} onClick={() => tx.send("Buy", { abi: routerAbi, ...plan.call })}>
+            Buy about {Number(plan.quote.tokensOut).toLocaleString("en-US", { maximumFractionDigits: 0 })} {d.symbol}
+          </button>
+        )}
+      </div>
+      {plan && (
+        <p className="text-sm text-zinc-600">
+          Safety check: <b>{plan.safety.verdict}</b>. {plan.safety.summary}{" "}
+          {plan.ok
+            ? `At least ${Number(plan.quote.minTokensOut).toLocaleString("en-US", { maximumFractionDigits: 0 })} ${d.symbol} (2% slippage). Quote from Uniswap's V4Quoter on this exact pool; the swap goes through the Uniswap Universal Router.`
+            : plan.refused}
+        </p>
+      )}
+      {err && <p className="text-sm text-red-600">{err}</p>}
+      <TxStatus s={tx} />
+      <p className="text-xs text-zinc-500">Agents get the same thing from the MCP tool prepare_buy or GET /api/prepare-buy.</p>
+    </div>
+  );
+}
+
+function PoolPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   const p = sqrtToEthPerToken(d.sqrtP);
+  const tx = useTx(onDone);
+  const f = d.fees;
   return (
     <div className="flex flex-wrap items-center gap-6 rounded-xl border border-zinc-200 p-4">
       <Stat label="Pool price" value={p ? `${p.toPrecision(3)} ETH` : "-"} />
-      <Stat label="Pool" value="Uniswap v4, 0.3% fee, liquidity locked" />
+      <Stat label="Pool" value={f?.hooked ? "Uniswap v4 with VowHook, liquidity locked" : "Uniswap v4, 0.3% fee, liquidity locked"} />
+      {f?.hooked && <Stat label="Fee now" value={`buy 0.3%, sell ${f.sellFeeBps / 100}%`} />}
+      {f && (
+        <div className="w-full space-y-2 rounded-lg bg-zinc-50 p-3 text-sm">
+          <div className="flex flex-wrap items-center gap-6">
+            <Stat label="Fees paid to the creator" value={`${eth(f.ethToCreator)} ETH`} />
+            <Stat label="Fee tokens burned" value={tokens(f.tokensBurned)} />
+            <button className="btn-ghost ml-auto" disabled={tx.busy} onClick={() => tx.send("Collect fees", {
+              address: DEP!.liquidityLock, abi: vowLiquidityLockAbi, functionName: "collectFees", args: [f.lpTokenId],
+            })}>
+              Collect trading fees
+            </button>
+          </div>
+          <p className="text-xs text-zinc-500">
+            The pool&apos;s liquidity can never move. Its trading fees can: anyone can collect them; the ETH goes to the creator,
+            so creators earn from trading instead of selling, and the token side is burned. Selling pays 1% instead of 0.3%
+            while a creator sale is announced or running, so selling just ahead of a known sale costs more.
+          </p>
+          <TxStatus s={tx} />
+        </div>
+      )}
       {d.pool && <Stat label="Liquidity" value={d.pool.liquidity.toString()} />}
       {d.pool && (
         <div className="w-full space-y-1 text-xs text-zinc-500">

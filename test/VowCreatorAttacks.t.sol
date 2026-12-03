@@ -221,11 +221,22 @@ contract VowCreatorAttacksTest is VowForkTest {
     //     whose liquidity is not locked, then pull that liquidity.
     function test_attack_hijackPoolBinding() public {
         (address token, VowVault vault, address auction, uint64 endBlock) = _launch();
-        // A hidden wallet creates the hookless ETH/token pool first and adds a lot of its own liquidity.
-        PoolKey memory k = PoolKey({
+        // a) A hidden wallet tries to create the real Vowfi pool (VowHook, dynamic fee) before the launch does.
+        PoolKey memory vowPool = PoolKey({
             currency0: Currency.wrap(address(0)),
             currency1: Currency.wrap(token),
             fee: FEE,
+            tickSpacing: TICK_SPACING,
+            hooks: IHooks(address(hook))
+        });
+        vm.expectRevert();
+        PM.initialize(vowPool, uint160(1000 << 96));
+        console2.log("BLOCKED: only the Uniswap launch strategy can create a Vowfi pool (VowHook.beforeInitialize)");
+        // b) It creates a hookless side pool for the same pair instead, with a lot of its own liquidity.
+        PoolKey memory k = PoolKey({
+            currency0: Currency.wrap(address(0)),
+            currency1: Currency.wrap(token),
+            fee: 3000,
             tickSpacing: TICK_SPACING,
             hooks: IHooks(address(0))
         });
@@ -240,7 +251,7 @@ contract VowCreatorAttacksTest is VowForkTest {
         vault.bindPool(1);
         _bind(vault);
         PoolKey memory bound = vault.poolKey();
-        bool hijacked = address(bound.hooks) == address(0);
+        bool hijacked = address(bound.hooks) != address(hook);
         console2.log(hijacked ? "!! HIJACKED: vault bound to the creator's own pool" : "BLOCKED: vault bound to the locked pool");
         if (hijacked) {
             lp.modify(k, -int256(uint256(5e22)));

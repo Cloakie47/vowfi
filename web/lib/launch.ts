@@ -116,7 +116,7 @@ export function buildLbpConfig(o: {
         reservedTokenAmountForLP: (o.supply * LP_RESERVE_BPS) / 10_000n,
         recipient: o.vault,
         positionRecipient: dep.liquidityLock,
-        poolParameters: { fee: POOL_FEE, tickSpacing: POOL_TICK_SPACING, hook: "0x0000000000000000000000000000000000000000" },
+        poolParameters: { fee: POOL_FEE, tickSpacing: POOL_TICK_SPACING, hook: dep.poolHook },
         positionDefinitions: positions,
         lpAllocationSchedule: brackets,
       },

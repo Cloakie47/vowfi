@@ -1,0 +1,16 @@
+(node:42140) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Cloakie/Documents/Vowfi/web/lib/abis.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to C:\Users\Cloakie\Documents\Vowfi\web\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+LUNA auction 0x9BC6CDc087a245e8F44630a284491C10d7cA1d84 ends 12264077; BOLT auction 0xde0e19fB2bc8c40BCd17fEcD2342576F01E7Ff42 ends 12264080
+== Bidder agents
+  BIDDER_1 bids 0.3 ETH on LUNA at max 3 steps: ok gas 1641519
+  BIDDER_2 bids 0.3 ETH on LUNA at max 2 steps: ok gas 1357298
+  BIDDER_1 bids 0.05 ETH on BOLT at max 5 steps: ok gas 1641507
+  BIDDER_3 bids 0.1 ETH on BOLT at max 20 steps: ok gas 1348426
+== Creator agent buys in its own auction (wallet cap 5% of the auction)
+  LUNA creator wallet may bid up to 0.024999999999999999 ETH
+  CREATOR_A bids 0.014999999999999999 ETH on LUNA at max 3 steps: ok gas 1052329
+  CREATOR_A bids 0.014999999999999999 ETH on LUNA (over the cap, must fail) at max 3 steps: FAILED The contract function "submitBid" reverted with the following signature:
+  BIDDER_3 bids 0.2 ETH on LUNA at max 10 steps: ok gas 1164101
+  BIDDER_2 bids 0.05 ETH on BOLT at max 3 steps: ok gas 1161446

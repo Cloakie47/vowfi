@@ -70,6 +70,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
     IUERC20Factory public immutable tokenFactory;
     address public immutable tokenSplitter;
     address public immutable lbpStrategy;
+    address public immutable poolHook; // VowHook: every Vowfi pool uses it, with the dynamic-fee flag
     IPoolManager public immutable poolManager;
     address public immutable liquidityLock;
     address public immutable positionManager; // Uniswap v4 PositionManager; vaults check the locked LP NFT here
@@ -108,6 +109,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         IPoolManager _poolManager,
         address _liquidityLock,
         address _positionManager,
+        address _poolHook,
         VowEns _ens,
         VowVault.Plan memory plan_
     ) EIP712("Vowfi", "1") {
@@ -118,6 +120,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         poolManager = _poolManager;
         liquidityLock = _liquidityLock;
         positionManager = _positionManager;
+        poolHook = _poolHook;
         ens = _ens;
         _limits = plan_;
     }
@@ -172,7 +175,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         bytes memory init = abi.encodePacked(
             type(VowVault).creationCode,
             abi.encode(
-                token, poolManager, creator, lbpStrategy, poolFee, poolTickSpacing, uint256(allocation), plan, _limits.capBps, resolver, ensName
+                token, poolManager, creator, poolHook, poolFee, poolTickSpacing, uint256(allocation), plan, _limits.capBps, resolver, ensName
             )
         );
         return Create2.computeAddress(keccak256(abi.encode(token)), keccak256(init));
@@ -231,7 +234,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
                 IERC20(token),
                 poolManager,
                 p.creator,
-                lbpStrategy,
+                poolHook,
                 mp.poolParameters.fee,
                 mp.poolParameters.tickSpacing,
                 allocation,
@@ -297,7 +300,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
         if (mp.currency != address(0)) revert BadConfig("currency must be ETH");
         if (mp.recipient != vault) revert BadConfig("recipient");
         if (mp.positionRecipient != liquidityLock) revert BadConfig("positionRecipient");
-        if (mp.poolParameters.hook != address(0)) revert BadConfig("hook");
+        if (mp.poolParameters.hook != poolHook) revert BadConfig("hook");
+        if (mp.poolParameters.fee != 0x800000) revert BadConfig("fee must be dynamic");
 
         PositionDefinition[] memory defs = abi.decode(mp.positionDefinitions, (PositionDefinition[]));
         for (uint256 i; i < defs.length; i++) {

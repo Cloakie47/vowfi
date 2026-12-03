@@ -17,8 +17,8 @@ export default function AgentsPage() {
         <h2 className="font-medium">Connect over MCP (easiest)</h2>
         <p className="text-sm text-zinc-500">
           A hosted MCP server, read-only, no key. Tools: <span className="mono">check_token</span>,{" "}
-          <span className="mono">list_launches</span>, <span className="mono">keeper_jobs</span>,{" "}
-          <span className="mono">prepare_launch</span>. It never holds keys or sends transactions.
+          <span className="mono">prepare_buy</span>, <span className="mono">list_launches</span>,{" "}
+          <span className="mono">keeper_jobs</span>, <span className="mono">prepare_launch</span>. It never holds keys or sends transactions.
         </p>
         {code(`
 https://vowfi-five.vercel.app/api/mcp
@@ -29,6 +29,8 @@ claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
         <p className="text-sm text-zinc-500">Or plain HTTP:</p>
         {code(`
 GET  /api/check/<token>      verdict (pass, caution, fail), reasons, plan, next sale, pool, holders
+GET  /api/prepare-buy?token=<token>&ethIn=0.01
+                             safety check, then a Uniswap quote and a ready Universal Router buy tx
 GET  /api/launches           every Vowfi token
 GET  /api/keeper             open sale windows and due slices
 POST /api/prepare-launch     {creator, name, symbol, ...} -> launch tx and EIP-712 payload
@@ -38,7 +40,11 @@ POST /api/prepare-launch     {creator, name, symbol, ...} -> launch tx and EIP-7
       <section className="card space-y-3">
         <h2 className="font-medium">1. Trader agents: check before you buy</h2>
         <p className="text-sm text-zinc-500">
-          Read the plan from the token&apos;s ENS name, or straight from the vault. Buy only if the rules suit you.
+          One call: <span className="mono">prepare_buy</span> runs the safety check and refuses if it fails. Otherwise it
+          quotes the token&apos;s own pool on Uniswap&apos;s V4Quoter and returns a Uniswap Universal Router transaction{" "}
+          <span className="mono">{"{to, data, value}"}</span> for your wallet to sign. Every Vowfi pool runs VowHook: buys
+          pay 0.3%, and selling pays 1% while the creator has a sale announced or running. Or read the plan yourself from
+          the token&apos;s ENS name or the vault:
         </p>
         {code(`
 factory.vaultOf(token)            -> vault (zero means not a Vowfi token)

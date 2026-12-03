@@ -8,7 +8,7 @@ import {
   zeroAddress,
 } from "viem";
 import { namehash } from "viem/ens";
-import { vowFactoryAbi, vowVaultAbi, vowEnsAbi } from "./abis";
+import { vowFactoryAbi, vowVaultAbi, vowEnsAbi, vowLiquidityLockAbi } from "./abis";
 import { ccaAbi, erc20Abi, poolManagerAbi, positionManagerAbi, resolverAbi } from "./abis-extra";
 import { DEP } from "./config";
 import { dnsDecode } from "./format";
@@ -76,7 +76,7 @@ export async function poolState(c: PublicClient, vault: Address) {
     c.readContract({ address: DEP!.poolManager, abi: poolManagerAbi, functionName: "extsload", args: [s] });
   const liqSlot = `0x${(BigInt(slot) + 3n).toString(16).padStart(64, "0")}` as const;
   const [w0, w3] = await Promise.all([read(slot), read(liqSlot)]);
-  return { poolId: id, sqrtP: BigInt(w0) & ((1n << 160n) - 1n), liquidity: BigInt(w3) & ((1n << 128n) - 1n) };
+  return { poolId: id, key, sqrtP: BigInt(w0) & ((1n << 160n) - 1n), liquidity: BigInt(w3) & ((1n << 128n) - 1n) };
 }
 
 /// Tokens the vault can sell before the window's price floor stops it, at today's pool depth.
@@ -253,6 +253,19 @@ export async function loadToken(c: PublicClient, token: Address) {
   }
 
   const pool = poolBound ? await poolState(c, vault) : undefined;
+  // Trading fees: VowHook sets them per swap; the lock collects them (ETH to the creator, tokens burned).
+  let fees: { lpTokenId: bigint; ethToCreator: bigint; tokensBurned: bigint; hooked: boolean; sellFeeBps: number; buyFeeBps: number } | undefined;
+  if (pool) {
+    const lock = { address: DEP!.liquidityLock, abi: vowLiquidityLockAbi } as const;
+    const [lpTokenId, ethToCreator, tokensBurned, active] = await Promise.all([
+      c.readContract({ ...v, functionName: "lpTokenIdLocked" }),
+      c.readContract({ ...lock, functionName: "ethFeesPaid", args: [token] }).catch(() => 0n),
+      c.readContract({ ...lock, functionName: "tokenFeesBurned", args: [token] }).catch(() => 0n),
+      c.readContract({ ...v, functionName: "windowActive" }),
+    ]);
+    const hooked = pool.key.hooks.toLowerCase() === DEP!.poolHook?.toLowerCase();
+    fees = { lpTokenId, ethToCreator, tokensBurned, hooked, buyFeeBps: 30, sellFeeBps: hooked && active ? 100 : 30 };
+  }
   const sqrtP = pool?.sqrtP;
 
   // History
@@ -271,7 +284,7 @@ export async function loadToken(c: PublicClient, token: Address) {
     name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
     totalSold, totalExpired, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
     nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine,
-    auction, sqrtP, pool, history: { announced, slices, expired },
+    auction, sqrtP, pool, fees, history: { announced, slices, expired },
   };
 }
 

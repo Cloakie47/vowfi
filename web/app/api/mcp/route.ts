@@ -2,6 +2,7 @@ import { isAddress } from "viem";
 import { CORS, json } from "@/lib/api";
 import { checkToken, dueSlices, listLaunches, serverClient } from "@/lib/check";
 import { type PrepareInput, prepareLaunch } from "@/lib/prepare";
+import { type BuyInput, prepareBuy } from "@/lib/buy";
 
 /// A stateless MCP server over Streamable HTTP (JSON responses). Connect any MCP client to
 /// https://vowfi-five.vercel.app/api/mcp . Read-only: it never holds keys or sends transactions.
@@ -63,6 +64,24 @@ const TOOLS = [
     },
     annotations: { readOnlyHint: true, openWorldHint: true },
   },
+  {
+    name: "prepare_buy",
+    title: "Prepare a safe buy on Uniswap",
+    description:
+      "For buyer agents: runs check_token first and refuses if the verdict is fail (unless allowRisky). Then quotes the token's Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction (to, data, value) for the buyer wallet to sign, with a minimum output from the slippage. Buys pay 0.3%; selling pays 1% while the creator has a sale announced or running. Nothing is sent.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        token: { type: "string", description: "Token address on Ethereum Sepolia (0x...)" },
+        ethIn: { type: "string", description: "ETH to spend, e.g. \"0.01\"" },
+        buyer: { type: "string", description: "Optional buyer wallet, used for the Uniswap Trading API comparison quote" },
+        slippagePct: { type: "number", description: "Max slippage in percent, default 2" },
+        allowRisky: { type: "boolean", description: "Prepare the buy even if the safety check fails. Default false" },
+      },
+      required: ["token", "ethIn"],
+    },
+    annotations: { readOnlyHint: true, openWorldHint: true },
+  },
 ];
 
 async function callTool(name: string, args: Record<string, unknown>) {
@@ -77,6 +96,8 @@ async function callTool(name: string, args: Record<string, unknown>) {
       return { launches: (await listLaunches(c)).filter(Boolean) };
     case "keeper_jobs":
       return dueSlices(c);
+    case "prepare_buy":
+      return prepareBuy(c, args as unknown as BuyInput);
     case "prepare_launch":
       return prepareLaunch(c, args as unknown as PrepareInput);
     default:
@@ -96,7 +117,7 @@ async function handle(m: Rpc) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: "vowfi", title: "Vowfi", version: "1.0.0" },
         instructions:
-          "Vowfi launches tokens through Uniswap with the creator's share locked in an ownerless vault that can only sell under a public plan. Use check_token before buying any token; use keeper_jobs to earn tips by executing due sale slices; use prepare_launch to launch for a creator. Ethereum Sepolia testnet with a demo clock (48 hours is 2 minutes).",
+          "Vowfi launches tokens through Uniswap with the creator's share locked in an ownerless vault that can only sell under a public plan. Use check_token before buying any token, or prepare_buy to check and get a ready Uniswap buy in one step; use keeper_jobs to earn tips by executing due sale slices; use prepare_launch to launch for a creator. Ethereum Sepolia testnet with a demo clock (48 hours is 2 minutes).",
       });
     case "ping":
       return ok({});
