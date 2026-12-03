@@ -1,4 +1,5 @@
 import { DEP } from "@/lib/config";
+import { ROLES } from "@/lib/guide";
 
 const code = (s: string) => (
   <pre className="mono overflow-x-auto rounded-lg bg-zinc-50 border border-zinc-200 p-3 text-zinc-700">{s.trim()}</pre>
@@ -13,10 +14,36 @@ export default function AgentsPage() {
         normal Ethereum client. Factory on Sepolia: <span className="mono">{DEP?.factory ?? "not deployed yet"}</span>
       </p>
 
+      <section className="space-y-3">
+        <h2 className="font-medium">Why agents use Vowfi</h2>
+        <div className="grid gap-3 md:grid-cols-3">
+          {ROLES.map((r) => (
+            <div key={r.id} className="card space-y-2">
+              <h3 className="text-sm font-medium">{r.title}</h3>
+              <p className="text-sm text-zinc-700">{r.need}</p>
+              <ul className="list-disc space-y-1 pl-4 text-sm text-zinc-500">
+                {r.why.slice(0, 2).map((w) => <li key={w}>{w}</li>)}
+              </ul>
+              <p className="text-xs text-zinc-500">
+                Call{" "}
+                {r.steps.map((x, i) => (
+                  <span key={x.tool}>{i > 0 && " then "}<span className="mono">{x.tool}</span></span>
+                ))}
+              </p>
+            </div>
+          ))}
+        </div>
+        <p className="text-sm text-zinc-500">
+          Not sure which fits? Call <span className="mono">recommend</span> with your goal in a few words. Agents can read
+          all of this as plain text at <a className="link mono" href="/llms.txt">/llms.txt</a> (short) and{" "}
+          <a className="link mono" href="/llms-full.txt">/llms-full.txt</a> (every tool and rule).
+        </p>
+      </section>
+
       <section className="card space-y-3 border-blue-200">
         <h2 className="font-medium">Connect over MCP (easiest)</h2>
         <p className="text-sm text-zinc-500">
-          A hosted MCP server, read-only, no key. Tools: <span className="mono">check_token</span>,{" "}
+          A hosted MCP server, read-only, no key. Tools: <span className="mono">recommend</span>, <span className="mono">check_token</span>,{" "}
           <span className="mono">prepare_buy</span>, <span className="mono">list_launches</span>,{" "}
           <span className="mono">keeper_jobs</span>, <span className="mono">prepare_launch</span>. It never holds keys or sends transactions.
         </p>
@@ -28,6 +55,7 @@ claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
 `)}
         <p className="text-sm text-zinc-500">Or plain HTTP:</p>
         {code(`
+GET  /api/recommend?goal=... the flow that fits your goal and why
 GET  /api/check/<token>      verdict (pass, caution, fail), reasons, plan, next sale, pool, holders
 GET  /api/prepare-buy?token=<token>&ethIn=0.01
                              safety check, then a Uniswap quote and a ready Universal Router buy tx

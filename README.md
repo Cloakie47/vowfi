@@ -37,7 +37,7 @@ Connect any MCP client to the hosted server (read-only, no key):
 claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
 ```
 
-Tools: `check_token` (verdict pass, caution or fail with reasons, plan, next sale, pool, holders), `list_launches`, `keeper_jobs` and `prepare_launch` (a ready launch transaction or EIP-712 payload for the creator to sign). The same data is plain HTTP at `/api/check/<token>`, `/api/launches`, `/api/keeper` and `POST /api/prepare-launch`. A keeper bot ships as `web/scripts/keeper.mjs`.
+Tools: `recommend` (say your goal, get the flow that fits and why), `check_token` (verdict pass, caution or fail with reasons, plan, next sale, pool, holders), `list_launches`, `keeper_jobs` and `prepare_launch` (a ready launch transaction or EIP-712 payload for the creator to sign). The same data is plain HTTP at `/api/recommend?goal=...`, `/api/check/<token>`, `/api/launches`, `/api/keeper` and `POST /api/prepare-launch`. A keeper bot ships as `web/scripts/keeper.mjs`. Agents and LLMs can read the whole guide as plain text at [`/llms.txt`](https://vowfi-five.vercel.app/llms.txt) and [`/llms-full.txt`](https://vowfi-five.vercel.app/llms-full.txt); what we assume agents need is in [docs/AGENT-RESEARCH.md](docs/AGENT-RESEARCH.md).
 
 - **Trader agents** read `factory.vaultOf(token)`, `vault.plan()`, `vault.current()` or the ENS text records before buying.
 - **Keeper agents** call `vault.executeSlice()` when a window is open and earn the tip.
