@@ -82,3 +82,12 @@ What a creator, or their hidden wallets, might try. Run with `forge test --mc Vo
 
 - **Sale window:** the unsold part expires when the window closes. It stays in the vault and is recorded in `totalExpired`. The next window can only open after the period, needs fresh notice, and is still capped at the normal amount, never cap plus leftovers.
 - **Auction under its goal:** if the minimum raise is reached, unsold tokens are burned and the pool is seeded with what was raised. If it is not reached, every bidder takes their ETH back with `exitBid`, no pool is made, the creator gets no ETH, and everything except the creator share is burned.
+
+## Fifth deployment: Uniswap hook, fee collection and checked buys (December 3)
+
+- **VowHook** is the Uniswap v4 hook on every Vowfi pool (dynamic fee). Uniswap's live Liquidity Launcher accepted it, and only the launch strategy can create a Vowfi pool, so the pool-hijack attack (#11 above) is now impossible from the start.
+- **Fee rule, live:** a trader sold 200,000 LUNA while a sale was announced; Uniswap's own Swap event shows the 1% fee. The vault's own slices paid 0.3%, and after the window the sell fee went back to 0.3%. On the fork, the same sell got 0.54% less ETH once a sale was announced.
+- **Fee collection, live:** `lock.collectFees` paid the creator 0.00003 ETH (0.3% of a 0.01 ETH buy) and burned 3,500 LUNA, which is exactly 1% of the trader's 200,000 plus 0.3% of the vault's 500,000. Pool liquidity was unchanged.
+- **Checked buy, live:** `/api/prepare-buy` gave a "pass" verdict and a V4Quoter quote of 491,864.53 LUNA for 0.01 ETH; the returned Universal Router transaction, sent from a test wallet, delivered exactly that amount (232,799 gas).
+- **Full agent run** (`deployments/live-run-v6.log`): both auctions graduated, two partly filled bidders got their extra ETH back, unsold tokens were burned, each vault kept exactly 10M, the over-cap creator bid, the over-cap announcement, the stranger's announcement and the early slice were all refused, keepers sold the whole LUNA window and 66% of the BOLT window before its price floor, and both keepers ended slightly up.
+- **Site stages checked on the token page:** Auction, Sale announced, Selling now, Trading.

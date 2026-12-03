@@ -187,7 +187,17 @@ function SafetyCard({ d }: { d: TokenData }) {
             Creator wallet bid {eth(d.auction.creatorBidWei)} in its own auction (limit {eth(d.auction.creatorBidLimit)}, 5% of the auction)
           </Check>
         )}
-        <Check ok={d.creatorHeld === 0n}>Creator wallet holds {tokens(d.creatorHeld)} {d.symbol} outside the vault</Check>
+        <Check ok={d.creatorHeld === 0n ? true : d.creatorHeld * 20n > d.totalSupply - d.totalBurned ? false : "info"}>
+          Creator wallet holds {tokens(d.creatorHeld)} {d.symbol} outside the vault
+          {d.creatorHeld > 0n && d.totalSupply > d.totalBurned
+            ? ` (${(Number((d.creatorHeld * 1_000_000n) / (d.totalSupply - d.totalBurned)) / 10_000).toFixed(2)}% of supply)`
+            : ""}
+        </Check>
+        {d.fees?.hooked && (
+          <Check ok={true}>
+            Pool runs VowHook: only Uniswap&apos;s launcher could create it; selling costs {d.fees.sellFeeBps / 100}% right now
+          </Check>
+        )}
         <Check ok="info">Wallets the creator never used here cannot be checked by anyone</Check>
       </ul>
     </div>
@@ -493,7 +503,7 @@ function PoolPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
       {f && (
         <div className="w-full space-y-2 rounded-lg bg-zinc-50 p-3 text-sm">
           <div className="flex flex-wrap items-center gap-6">
-            <Stat label="Fees paid to the creator" value={`${eth(f.ethToCreator)} ETH`} />
+            <Stat label="Fees paid to the creator" value={eth(f.ethToCreator)} />
             <Stat label="Fee tokens burned" value={tokens(f.tokensBurned)} />
             <button className="btn-ghost ml-auto" disabled={tx.busy} onClick={() => tx.send("Collect fees", {
               address: DEP!.liquidityLock, abi: vowLiquidityLockAbi, functionName: "collectFees", args: [f.lpTokenId],
