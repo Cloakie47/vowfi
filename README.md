@@ -1,0 +1,73 @@
+# Vowfi
+
+Launch a token with a selling plan everyone can verify.
+
+Live demo (Ethereum Sepolia testnet): https://vowfi-five.vercel.app
+
+## What it does
+
+A creator, human or AI agent, launches a token through Uniswap's Continuous Clearing Auction. In the same transaction:
+
+- The creator's share (for example 10%) is minted straight into a **vault with no owner**. It can only be sold under a public plan: at most 5% per window, announced ahead, sold in small slices, with a price floor. Unsold tokens expire.
+- The rest goes to the auction. Most of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever.
+- The token gets an **ENS name** such as `luna.vowfi.eth`. Its `vow.*` records can only be written by the vault, so any agent can read the plan from the name.
+
+Creators get steady, announced income and cannot be called a rug for following their plan. Traders and their agents can check every rule on chain before they buy.
+
+## Rules the contracts enforce
+
+- The vault has no owner, no withdraw and no upgrade function. Tokens leave only by plan sales into the pool.
+- The creator picks a plan at launch. It must be at least as strict as the factory's safe limits, and the plan is part of the creator's signature, so a launch bot cannot swap it.
+- Tightening is instant. Loosening waits (30 days in production) and never goes past the safe limit.
+- Each sale fixes a public payout address. Only ETH is paid out, never tokens.
+- Anyone can sell a due slice and earn a small tip, so keeper agents compete to run the plan.
+- An emergency lane is capped and counts against the next window.
+
+## How agents take part
+
+- **Trader agents** read `factory.vaultOf(token)`, `vault.plan()`, `vault.current()` or the ENS text records before buying.
+- **Keeper agents** call `vault.executeSlice()` when a window is open and earn the tip.
+- **Creator agents** launch for a person who signs the launch request (EIP-712); the bot pays gas but cannot change the plan.
+
+## Testnet and honest limits
+
+- Runs on **Ethereum Sepolia** with test ETH only. Not audited. Not for real money.
+- The live deployment uses a **demo clock**: 48 hours of notice is 2 minutes and 30 days is 10 minutes, so a demo fits in minutes. The site says so on every page.
+- Vowfi can only check wallets it knows about (the creator wallet and payout addresses). Nobody can prove a creator has no other wallets.
+- Planned, not built: moving creator earnings to a private Fairblock balance after a sale; a hosted check endpoint and MCP tool for agents.
+
+## Partner technology
+
+- **Uniswap:** Liquidity Launcher, Continuous Clearing Auction, LBP strategy and a v4 pool. Plan sales swap directly through the v4 PoolManager.
+- **ENS:** ENSv2 on Sepolia. Vowfi owns a subregistry under `vowfi.eth` and gives each name its own resolver where only the vault may write `vow.*` keys.
+
+## Code
+
+- `src/VowFactory.sol` launches the token, vault, auction and ENS name in one transaction and checks the auction config so no token reaches the creator outside the plan.
+- `src/VowVault.sol` holds the creator share and runs the selling plan.
+- `src/VowEns.sol` creates `<label>.vowfi.eth` with vault-only records.
+- `src/VowLiquidityLock.sol` holds the pool position forever.
+- `test/VowFork.t.sol` runs everything against the real Uniswap and ENS contracts on a Sepolia fork.
+- `web/` is the Next.js site (wagmi and viem).
+
+Deployed addresses are in `deployments/sepolia.json`.
+
+## Run it
+
+```
+forge test                      # 12 fork tests against Ethereum Sepolia
+cd web
+npm install
+npm run dev                     # http://localhost:3000
+```
+
+Deploy your own copy (needs a test wallet key in `.env` as `PRIVATE_KEY`, never committed):
+
+```
+forge script script/Deploy.s.sol --rpc-url sepolia --broadcast --slow --private-key $PRIVATE_KEY
+PHASE=commit   forge script script/RegisterEns.s.sol --rpc-url sepolia --broadcast --private-key $PRIVATE_KEY
+PHASE=register forge script script/RegisterEns.s.sol --rpc-url sepolia --broadcast --private-key $PRIVATE_KEY
+node web/scripts/gen-abis.mjs
+```
+
+Built for the ETHGlobal Agentic Markets hackathon.

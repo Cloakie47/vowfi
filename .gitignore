@@ -1,0 +1,8 @@
+.env
+.env.*
+cache/
+out/
+broadcast/
+lib/v4-periphery/
+deployments/local.json
+.claude/

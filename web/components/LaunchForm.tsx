@@ -1,0 +1,212 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
+import { useQuery } from "@tanstack/react-query";
+import { parseEther, parseUnits } from "viem";
+import { useAccount, usePublicClient } from "wagmi";
+import { vowEnsAbi, vowFactoryAbi } from "@/lib/abis";
+import { DEP, DEPLOYMENT_NAME, POOL_FEE, POOL_TICK_SPACING } from "@/lib/config";
+import { duration, pct } from "@/lib/format";
+import { AUCTION_LENGTHS, buildLbpConfig } from "@/lib/launch";
+import { useTx } from "@/lib/useTx";
+import type { Plan } from "@/lib/vow";
+import { PLAN_ROWS, fmt } from "./PlanTable";
+import { TxStatus } from "./TxStatus";
+
+// Which way is stricter for each setting. Window and tip are free choices within the vault's own checks.
+const STRICT: Partial<Record<keyof Plan, "lower" | "higher">> = {
+  capBps: "lower",
+  emergencyBps: "lower",
+  floorBps: "lower",
+  sliceBps: "lower",
+  impactBps: "lower",
+  notice: "higher",
+  period: "higher",
+  emergencyNotice: "higher",
+  emergencyPeriod: "higher",
+  sliceGap: "higher",
+  loosenDelay: "higher",
+};
+
+function range(key: keyof Plan, limit: number, plan: Plan): [number, number, number] {
+  if (key === "tipBps") return [0, 100, 1];
+  if (key === "window") return [Math.max(1, plan.sliceGap), plan.period, Math.max(1, Math.round(plan.period / 100))];
+  if (STRICT[key] === "lower") return [Math.min(10, limit), limit, Math.max(1, Math.round(limit / 50))];
+  return [limit, limit * 12, Math.max(1, Math.round(limit / 20))];
+}
+
+export function LaunchForm() {
+  const c = usePublicClient();
+  const { address } = useAccount();
+  const router = useRouter();
+  const tx = useTx();
+
+  const limits = useQuery({
+    queryKey: ["limits", DEP?.factory],
+    enabled: !!c && !!DEP,
+    queryFn: () => c!.readContract({ address: DEP!.factory, abi: vowFactoryAbi, functionName: "planLimits" }),
+  });
+
+  const [name, setName] = useState("");
+  const [symbol, setSymbol] = useState("");
+  const [label, setLabel] = useState("");
+  const [description, setDescription] = useState("");
+  const [image, setImage] = useState("");
+  const [website, setWebsite] = useState("");
+  const [supply, setSupply] = useState("1000000000");
+  const [creatorPct, setCreatorPct] = useState(10);
+  const [blocks, setBlocks] = useState(100);
+  const [floor, setFloor] = useState("0.000001");
+  const [minRaise, setMinRaise] = useState("0.01");
+  const [plan, setPlan] = useState<Plan | null>(null);
+
+  useEffect(() => {
+    if (limits.data && !plan) setPlan({ ...limits.data });
+  }, [limits.data, plan]);
+
+  const cleanLabel = label.trim().toLowerCase();
+  const labelOk = !cleanLabel || /^[a-z0-9-]{3,32}$/.test(cleanLabel);
+  const labelTaken = useQuery({
+    queryKey: ["label", cleanLabel],
+    enabled: !!c && !!DEP && !!cleanLabel && labelOk,
+    queryFn: async () => {
+      const r = await c!.readContract({ address: DEP!.ens, abi: vowEnsAbi, functionName: "resolverFor", args: [cleanLabel] });
+      const code = await c!.getCode({ address: r });
+      return !!code && code !== "0x";
+    },
+  });
+
+  if (!DEP) return <p className="text-zinc-500">Vowfi is not deployed on this network yet.</p>;
+  if (!plan || !limits.data) return <p className="text-zinc-500">Reading the safe limits from the factory...</p>;
+  const L = limits.data;
+
+  const ready = name && symbol && labelOk && !labelTaken.data && Number(supply) > 0 && address;
+
+  async function launch() {
+    if (!c || !address || !plan) return;
+    const totalSupply = parseUnits(supply, 18);
+    const creatorBps = Math.round(creatorPct * 100);
+    const allocation = (totalSupply * BigInt(creatorBps)) / 10_000n;
+    const token = await c.readContract({
+      address: DEP!.factory, abi: vowFactoryAbi, functionName: "predictToken", args: [name, symbol],
+    });
+    const vault = await c.readContract({
+      address: DEP!.factory, abi: vowFactoryAbi, functionName: "predictVault",
+      args: [token, address, POOL_FEE, POOL_TICK_SPACING, allocation, cleanLabel, plan],
+    });
+    const now = await c.getBlockNumber();
+    const startBlock = now + (DEPLOYMENT_NAME === "local" ? 2n : 5n);
+    const lbpConfig = buildLbpConfig({
+      token, vault, supply: totalSupply, startBlock, blocks,
+      floorEthPerToken: Number(floor), minRaiseWei: parseEther(minRaise || "0"),
+    });
+    const ok = await tx.send("Launch", {
+      address: DEP!.factory, abi: vowFactoryAbi, functionName: "launch",
+      args: [
+        {
+          name, symbol, totalSupply, creatorBps, creator: address, label: cleanLabel,
+          description, website, image, plan, lbpConfig,
+          deadline: BigInt(Math.floor(Date.now() / 1000) + 3600),
+        },
+        "0x",
+      ],
+    });
+    if (ok) router.push(`/t/${token}`);
+  }
+
+  const set = (k: keyof Plan, v: number) => setPlan({ ...plan, [k]: v });
+
+  return (
+    <div className="space-y-6">
+      <div className="card grid gap-4 md:grid-cols-2">
+        <h2 className="font-medium md:col-span-2">Token</h2>
+        <Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Luna" /></Field>
+        <Field label="Symbol"><input className="input" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="LUNA" /></Field>
+        <Field label="ENS name (optional)">
+          <div className="flex items-center gap-2">
+            <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="luna" />
+            <span className="text-sm text-zinc-500 whitespace-nowrap">.vowfi.eth</span>
+          </div>
+          {!labelOk && <span className="text-xs text-red-600">3 to 32 letters, numbers or dashes</span>}
+          {labelTaken.data && <span className="text-xs text-red-600">Already taken</span>}
+        </Field>
+        <Field label="Image URL (optional)"><input className="input" value={image} onChange={(e) => setImage(e.target.value)} /></Field>
+        <Field label="Description"><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
+        <Field label="Website or post link"><input className="input" value={website} onChange={(e) => setWebsite(e.target.value)} /></Field>
+        <Field label="Total supply"><input className="input" value={supply} onChange={(e) => setSupply(e.target.value.replace(/[^0-9]/g, ""))} /></Field>
+        <Field label={`Creator share: ${creatorPct}% (into the vault, sold only under the plan)`}>
+          <input type="range" min={1} max={20} value={creatorPct} onChange={(e) => setCreatorPct(Number(e.target.value))} className="w-full accent-blue-600" />
+        </Field>
+        <p className="text-xs text-zinc-500 md:col-span-2">
+          Split: {creatorPct}% creator vault, 40% reserved for pool liquidity, {60 - creatorPct}% sold in the auction.
+          Unsold auction tokens also go to the vault.
+        </p>
+      </div>
+
+      <div className="card grid gap-4 md:grid-cols-3">
+        <h2 className="font-medium md:col-span-3">Uniswap auction</h2>
+        <Field label="Length">
+          <select className="input" value={blocks} onChange={(e) => setBlocks(Number(e.target.value))}>
+            {AUCTION_LENGTHS.map((a) => <option key={a.blocks} value={a.blocks}>{a.label}</option>)}
+          </select>
+        </Field>
+        <Field label="Floor price (ETH per token)"><input className="input" value={floor} onChange={(e) => setFloor(e.target.value)} /></Field>
+        <Field label="Minimum raise (ETH)"><input className="input" value={minRaise} onChange={(e) => setMinRaise(e.target.value)} /></Field>
+        <p className="text-xs text-zinc-500 md:col-span-3">
+          80% of the raise goes into a Uniswap v4 pool whose liquidity is locked forever. If the minimum is not met,
+          bidders get their ETH back.
+        </p>
+      </div>
+
+      <div className="card space-y-4">
+        <div className="flex items-center gap-3">
+          <h2 className="font-medium">Selling plan</h2>
+          <button className="btn-ghost text-xs" onClick={() => setPlan({ ...L })}>Reset to limits</button>
+        </div>
+        <p className="text-sm text-zinc-500">
+          Sliders start at the safe limits and only move stricter. After launch you can tighten at once; loosening waits{" "}
+          {duration(plan.loosenDelay)} and never goes past the limit.
+        </p>
+        <div className="grid gap-x-8 gap-y-3 md:grid-cols-2">
+          {PLAN_ROWS.map((r) => {
+            const lim = Number(L[r.key]);
+            const [min, max, step] = range(r.key, lim, plan);
+            const v = Number(plan[r.key]);
+            return (
+              <label key={r.key} className="space-y-1">
+                <div className="flex justify-between text-sm">
+                  <span className="text-zinc-500">{r.label}</span>
+                  <span className="font-medium">{fmt(r.kind, v)}</span>
+                </div>
+                <input type="range" min={min} max={max} step={step} value={Math.min(Math.max(v, min), max)}
+                  onChange={(e) => set(r.key, Number(e.target.value))} className="w-full accent-blue-600" />
+              </label>
+            );
+          })}
+        </div>
+        <p className="text-sm">
+          In plain words: you can sell at most <b>{pct(plan.capBps)}</b> of your share every{" "}
+          <b>{duration(plan.period)}</b>, announced <b>{duration(plan.notice)}</b> ahead, in slices, and selling stops if
+          the price falls more than <b>{pct(plan.floorBps)}</b>.
+        </p>
+      </div>
+
+      <div className="flex items-center gap-4">
+        <button className="btn" disabled={!ready || tx.busy} onClick={launch}>
+          {address ? "Launch token" : "Connect a wallet to launch"}
+        </button>
+        <TxStatus s={tx} />
+      </div>
+    </div>
+  );
+}
+
+function Field({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="space-y-1 block">
+      <span className="label">{label}</span>
+      {children}
+    </label>
+  );
+}

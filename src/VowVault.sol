@@ -1,0 +1,464 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
+import {SafeERC20} from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
+import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
+import {Strings} from "@openzeppelin/contracts/utils/Strings.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {IUnlockCallback} from "@uniswap/v4-core/src/interfaces/callback/IUnlockCallback.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
+import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
+import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
+
+interface ITextResolver {
+    function setText(bytes calldata name, string calldata key, string calldata value) external;
+}
+
+/// @title VowVault
+/// @notice Holds a creator's token allocation and releases it only through a public selling plan.
+///         No owner, no admin, no withdraw, no upgrade. Tokens leave only by being sold on the
+///         Uniswap v4 pool inside an announced window, within the caps below.
+/// @dev The pool is TOKEN/ETH. ETH (address 0) is always currency0, so selling the token is a
+///      oneForZero swap, which moves sqrtPrice up. A price floor on ETH-per-token is therefore a
+///      ceiling on sqrtPrice.
+contract VowVault is ReentrancyGuard, IUnlockCallback {
+    using SafeERC20 for IERC20;
+    using StateLibrary for IPoolManager;
+    using PoolIdLibrary for PoolKey;
+    using Strings for uint256;
+
+    // ---------------------------------------------------------------- plan
+
+    struct Plan {
+        uint16 capBps; // max share of the allocation per normal window (default 500 = 5%)
+        uint16 emergencyBps; // max share of the allocation per emergency period (default 200 = 2%)
+        uint16 floorBps; // max price drop vs announcement before slices stop (default 1000 = 10%)
+        uint16 sliceBps; // max share of a window sold per slice (default 2500 = 25%)
+        uint16 impactBps; // max price move per slice (default 200 = 2%)
+        uint16 tipBps; // keeper tip, share of ETH proceeds (default 10 = 0.1%)
+        uint32 notice; // seconds between announcement and window start (default 48h)
+        uint32 window; // window length in seconds (default 72h)
+        uint32 period; // min seconds between two normal window openings (default 30 days)
+        uint32 emergencyNotice; // default 6h
+        uint32 emergencyPeriod; // default 90 days
+        uint32 sliceGap; // min seconds between slices (default 1h)
+        uint32 loosenDelay; // wait before a looser cap applies (default 30 days)
+    }
+
+    struct Window {
+        uint128 amount; // max tokens to sell in this window
+        uint128 sold;
+        uint64 start;
+        uint64 end;
+        uint64 lastSlice;
+        bool emergency;
+        uint160 maxSqrtPriceX96; // price floor, as a sqrtPrice ceiling
+        address payTo; // where this window's ETH goes; fixed and public from the announcement
+    }
+
+    // ---------------------------------------------------------------- immutables
+
+    IERC20 public immutable token;
+    IPoolManager public immutable poolManager;
+    address public immutable creator; // receives ETH proceeds and is the only one who can announce
+    address public immutable factory;
+    address public immutable lbpStrategy; // the pool hook used if the hookless pool was taken
+    uint24 public immutable poolFee;
+    int24 public immutable poolTickSpacing;
+    uint256 public immutable allocation; // the creator allocation minted into this vault at launch
+    uint16 public immutable maxCapBps; // the factory's safe limit: the cap can never be loosened above it
+    ITextResolver public immutable resolver; // optional ENS resolver, may be zero
+    bytes public ensName; // DNS-encoded ENS name, e.g. luna.vowfi.eth (empty if none)
+
+    // ---------------------------------------------------------------- state
+
+    Plan internal _plan;
+    Window public current;
+    PoolKey internal _key;
+    bool public poolBound;
+
+    uint64 public lastNormalOpen; // start of the rolling period
+    uint256 public emergencyDebt; // emergency sales taken off the next normal window
+    uint64 public emergencyPeriodStart;
+    uint256 public emergencyUsed;
+
+    uint16 public pendingCapBps;
+    uint64 public pendingCapAt;
+
+    uint256 public windowsOpened;
+    uint256 public totalSold;
+    uint256 public totalExpired;
+    uint256 public totalEthToCreator;
+
+    // ---------------------------------------------------------------- events
+
+    event PoolBound(PoolId indexed poolId, address hook);
+    event SaleAnnounced(
+        uint256 indexed windowId, uint256 amount, uint64 start, uint64 end, bool emergency, uint160 maxSqrtPriceX96, address payTo
+    );
+    event SliceExecuted(
+        uint256 indexed windowId, address indexed keeper, uint256 tokensSold, uint256 ethToCreator, uint256 tip, address payTo
+    );
+    event WindowExpired(uint256 indexed windowId, uint256 unsold);
+    event CapTightened(uint16 oldBps, uint16 newBps);
+    event CapLoosenRequested(uint16 newBps, uint64 effectiveAt);
+    event CapLoosened(uint16 oldBps, uint16 newBps);
+    event ProceedsReleased(uint256 amount);
+
+    // ---------------------------------------------------------------- errors
+
+    error NotCreator();
+    error PoolNotBound();
+    error AlreadyBound();
+    error NoPool();
+    error WindowActive();
+    error PeriodNotOver(uint64 opensAt);
+    error OverCap(uint256 requested, uint256 allowed);
+    error NotInWindow();
+    error SliceTooSoon(uint64 nextAt);
+    error NothingToSell();
+    error BelowPriceFloor();
+    error NotPoolManager();
+    error NotTighter();
+    error NotLooser();
+    error TooEarly(uint64 at);
+    error BadPlan();
+    error EthTransferFailed();
+    error BadPayTo();
+
+    constructor(
+        IERC20 _token,
+        IPoolManager _poolManager,
+        address _creator,
+        address _lbpStrategy,
+        uint24 _poolFee,
+        int24 _poolTickSpacing,
+        uint256 _allocation,
+        Plan memory plan_,
+        uint16 _maxCapBps,
+        ITextResolver _resolver,
+        bytes memory _ensName
+    ) {
+        if (
+            _creator == address(0) || _allocation == 0 || plan_.capBps == 0 || plan_.capBps > _maxCapBps
+                || _maxCapBps > 10_000
+                || plan_.emergencyBps > plan_.capBps || plan_.floorBps == 0 || plan_.floorBps >= 10_000
+                || plan_.sliceBps == 0 || plan_.sliceBps > 10_000 || plan_.impactBps == 0 || plan_.impactBps >= 10_000
+                || plan_.tipBps > 100 || plan_.window == 0 || plan_.period < plan_.window
+        ) revert BadPlan();
+        token = _token;
+        poolManager = _poolManager;
+        creator = _creator;
+        factory = msg.sender;
+        lbpStrategy = _lbpStrategy;
+        poolFee = _poolFee;
+        poolTickSpacing = _poolTickSpacing;
+        allocation = _allocation;
+        maxCapBps = _maxCapBps;
+        resolver = _resolver;
+        ensName = _ensName;
+        _plan = plan_;
+    }
+
+    receive() external payable {}
+
+    // ---------------------------------------------------------------- views
+
+    function plan() external view returns (Plan memory) {
+        return _plan;
+    }
+
+    function poolKey() external view returns (PoolKey memory) {
+        return _key;
+    }
+
+    /// @notice Tokens the creator may announce in the next normal window.
+    function normalAllowance() public view returns (uint256) {
+        uint256 cap = allocation * _plan.capBps / 10_000;
+        return cap > emergencyDebt ? cap - emergencyDebt : 0;
+    }
+
+    /// @notice Tokens the creator may announce in an emergency right now.
+    function emergencyAllowance() public view returns (uint256) {
+        uint256 cap = allocation * _plan.emergencyBps / 10_000;
+        uint256 used = block.timestamp >= uint256(emergencyPeriodStart) + _plan.emergencyPeriod ? 0 : emergencyUsed;
+        return cap > used ? cap - used : 0;
+    }
+
+    /// @notice When the next normal window can be announced.
+    function nextNormalAnnounceAt() public view returns (uint64) {
+        if (windowsOpened == 0 || lastNormalOpen == 0) return 0;
+        return lastNormalOpen + _plan.period;
+    }
+
+    function windowActive() public view returns (bool) {
+        return current.end != 0 && block.timestamp < current.end;
+    }
+
+    // ---------------------------------------------------------------- pool binding
+
+    /// @notice Bind the vault to the pool the launch created. Anyone can call once the pool exists.
+    /// @dev The LBP strategy uses the hookless pool unless someone initialized it first, in which
+    ///      case it uses itself as the hook. We bind to whichever of the two holds more liquidity.
+    function bindPool() external {
+        if (poolBound) revert AlreadyBound();
+        PoolKey memory a = _keyFor(address(0));
+        PoolKey memory b = _keyFor(lbpStrategy);
+        uint128 la = _liquidityIfInitialized(a);
+        uint128 lb = lbpStrategy == address(0) ? 0 : _liquidityIfInitialized(b);
+        if (la == 0 && lb == 0) revert NoPool();
+        _key = la >= lb ? a : b;
+        poolBound = true;
+        emit PoolBound(_key.toId(), address(_key.hooks));
+        publish();
+    }
+
+    function _keyFor(address hook) internal view returns (PoolKey memory) {
+        return PoolKey({
+            currency0: Currency.wrap(address(0)),
+            currency1: Currency.wrap(address(token)),
+            fee: poolFee,
+            tickSpacing: poolTickSpacing,
+            hooks: IHooks(hook)
+        });
+    }
+
+    function _liquidityIfInitialized(PoolKey memory k) internal view returns (uint128) {
+        (uint160 sqrtP,,,) = poolManager.getSlot0(k.toId());
+        if (sqrtP == 0) return 0;
+        return poolManager.getLiquidity(k.toId());
+    }
+
+    // ---------------------------------------------------------------- announcements
+
+    /// @notice Announce a normal sale. It starts after the notice period and lasts one window.
+    /// @param payTo Where this window's ETH goes (zero = the creator). A fresh address per sale keeps
+    ///        the creator's spending private; it is fixed and public from this moment. Only ETH is
+    ///        ever paid out: the vault's tokens can only leave by being sold into the pool.
+    function announceSale(uint256 amount, address payTo) external nonReentrant {
+        if (msg.sender != creator) revert NotCreator();
+        if (!poolBound) revert PoolNotBound();
+        if (windowActive()) revert WindowActive();
+        uint64 opensAt = nextNormalAnnounceAt();
+        if (block.timestamp < opensAt) revert PeriodNotOver(opensAt);
+        uint256 allowed = normalAllowance();
+        if (amount == 0 || amount > allowed) revert OverCap(amount, allowed);
+        _closeWindow();
+        emergencyDebt = 0;
+        lastNormalOpen = uint64(block.timestamp);
+        _open(amount, _plan.notice, false, payTo);
+    }
+
+    /// @notice Announce an emergency sale: shorter notice, small cap, counted against the next window.
+    function announceEmergency(uint256 amount, address payTo) external nonReentrant {
+        if (msg.sender != creator) revert NotCreator();
+        if (!poolBound) revert PoolNotBound();
+        if (windowActive()) revert WindowActive();
+        uint256 allowed = emergencyAllowance();
+        if (amount == 0 || amount > allowed) revert OverCap(amount, allowed);
+        _closeWindow();
+        if (block.timestamp >= uint256(emergencyPeriodStart) + _plan.emergencyPeriod) {
+            emergencyPeriodStart = uint64(block.timestamp);
+            emergencyUsed = 0;
+        }
+        emergencyUsed += amount;
+        emergencyDebt += amount;
+        _open(amount, _plan.emergencyNotice, true, payTo);
+    }
+
+    function _open(uint256 amount, uint32 notice, bool emergency, address payTo) internal {
+        if (payTo == address(0)) payTo = creator;
+        if (payTo == address(this) || payTo == address(token) || payTo == address(poolManager)) revert BadPayTo();
+        (uint160 sqrtP,,,) = poolManager.getSlot0(_key.toId());
+        uint160 maxSqrt = _raise(sqrtP, _plan.floorBps);
+        uint64 start = uint64(block.timestamp) + notice;
+        current = Window({
+            amount: uint128(amount),
+            sold: 0,
+            start: start,
+            end: start + _plan.window,
+            lastSlice: 0,
+            emergency: emergency,
+            maxSqrtPriceX96: maxSqrt,
+            payTo: payTo
+        });
+        windowsOpened++;
+        emit SaleAnnounced(windowsOpened, amount, start, start + _plan.window, emergency, maxSqrt, payTo);
+        publish();
+    }
+
+    /// @dev Account for whatever the previous window did not sell. Unsold tokens expire for good:
+    ///      they never add to a later allowance.
+    function _closeWindow() internal {
+        if (current.end == 0) return;
+        uint256 unsold = current.amount - current.sold;
+        if (unsold > 0) {
+            totalExpired += unsold;
+            emit WindowExpired(windowsOpened, unsold);
+        }
+        delete current;
+    }
+
+    // ---------------------------------------------------------------- execution
+
+    /// @notice Sell one slice of the current window. Anyone can call; the caller earns the tip.
+    ///         The vault, not the caller, decides the amount and the worst acceptable price.
+    function executeSlice() external nonReentrant returns (uint256 sold, uint256 ethOut) {
+        Window memory w = current;
+        if (w.end == 0 || block.timestamp < w.start || block.timestamp >= w.end) revert NotInWindow();
+        if (w.lastSlice != 0 && block.timestamp < uint256(w.lastSlice) + _plan.sliceGap) {
+            revert SliceTooSoon(w.lastSlice + _plan.sliceGap);
+        }
+        uint256 remaining = w.amount - w.sold;
+        uint256 slice = Math.min(remaining, uint256(w.amount) * _plan.sliceBps / 10_000);
+        slice = Math.min(slice, token.balanceOf(address(this)));
+        if (slice == 0) revert NothingToSell();
+
+        (uint160 sqrtP,,,) = poolManager.getSlot0(_key.toId());
+        if (sqrtP >= w.maxSqrtPriceX96) revert BelowPriceFloor();
+        uint160 limit = _raise(sqrtP, _plan.impactBps);
+        if (limit > w.maxSqrtPriceX96) limit = w.maxSqrtPriceX96;
+
+        (sold, ethOut) = abi.decode(poolManager.unlock(abi.encode(slice, limit)), (uint256, uint256));
+        if (sold == 0) revert BelowPriceFloor();
+
+        current.sold = w.sold + uint128(sold);
+        current.lastSlice = uint64(block.timestamp);
+        totalSold += sold;
+
+        uint256 tip = ethOut * _plan.tipBps / 10_000;
+        uint256 toCreator = ethOut - tip;
+        totalEthToCreator += toCreator;
+        _sendEth(w.payTo, toCreator);
+        if (tip > 0) _sendEth(msg.sender, tip);
+        emit SliceExecuted(windowsOpened, msg.sender, sold, toCreator, tip, w.payTo);
+        publish();
+    }
+
+    function unlockCallback(bytes calldata data) external returns (bytes memory) {
+        if (msg.sender != address(poolManager)) revert NotPoolManager();
+        (uint256 amountIn, uint160 limit) = abi.decode(data, (uint256, uint160));
+        BalanceDelta delta = poolManager.swap(
+            _key,
+            IPoolManager.SwapParams({zeroForOne: false, amountSpecified: -int256(amountIn), sqrtPriceLimitX96: limit}),
+            ""
+        );
+        // oneForZero: we owe token (currency1, negative), we receive ETH (currency0, positive).
+        uint256 paid = uint256(uint128(-delta.amount1()));
+        uint256 received = uint256(uint128(delta.amount0()));
+        if (paid > 0) {
+            poolManager.sync(_key.currency1);
+            token.safeTransfer(address(poolManager), paid);
+            poolManager.settle();
+        }
+        if (received > 0) poolManager.take(_key.currency0, address(this), received);
+        return abi.encode(paid, received);
+    }
+
+    // ---------------------------------------------------------------- plan changes
+
+    /// @notice Lower the cap. Applies immediately.
+    function tightenCap(uint16 newBps) external {
+        if (msg.sender != creator) revert NotCreator();
+        if (newBps == 0 || newBps >= _plan.capBps || newBps < _plan.emergencyBps) revert NotTighter();
+        emit CapTightened(_plan.capBps, newBps);
+        _plan.capBps = newBps;
+        if (pendingCapBps != 0 && pendingCapBps <= newBps) pendingCapBps = 0;
+        publish();
+    }
+
+    /// @notice Ask for a higher cap. It can only be applied after the loosen delay.
+    function requestLoosenCap(uint16 newBps) external {
+        if (msg.sender != creator) revert NotCreator();
+        if (newBps <= _plan.capBps || newBps > maxCapBps) revert NotLooser();
+        pendingCapBps = newBps;
+        pendingCapAt = uint64(block.timestamp) + _plan.loosenDelay;
+        emit CapLoosenRequested(newBps, pendingCapAt);
+        publish();
+    }
+
+    /// @notice Apply a requested higher cap once the delay has passed. Anyone can call.
+    function applyLoosenCap() external {
+        if (pendingCapBps == 0) revert NotLooser();
+        if (block.timestamp < pendingCapAt) revert TooEarly(pendingCapAt);
+        emit CapLoosened(_plan.capBps, pendingCapBps);
+        _plan.capBps = pendingCapBps;
+        pendingCapBps = 0;
+        publish();
+    }
+
+    // ---------------------------------------------------------------- launch proceeds
+
+    /// @notice Forward ETH that arrived from the launch (the creator's capped share of the auction
+    ///         raise) to the creator. Sale proceeds never sit here: they are paid out per slice.
+    function releaseProceeds() external nonReentrant {
+        uint256 bal = address(this).balance;
+        if (bal == 0) return;
+        totalEthToCreator += bal;
+        _sendEth(creator, bal);
+        emit ProceedsReleased(bal);
+    }
+
+    // ---------------------------------------------------------------- ENS
+
+    /// @notice Write the vault's live state into its ENS name. Anyone can call. Never reverts:
+    ///         ENS is a mirror for discovery, the contract state is the source of truth.
+    function publish() public {
+        if (address(resolver) == address(0)) return;
+        _set("vow.token", Strings.toHexString(address(token)));
+        _set("vow.vault", Strings.toHexString(address(this)));
+        _set(
+            "vow.plan",
+            string.concat(
+                "cap ", uint256(_plan.capBps).toString(), " bps of ", allocation.toString(),
+                " per ", uint256(_plan.period).toString(), "s; notice ", uint256(_plan.notice).toString(),
+                "s; floor -", uint256(_plan.floorBps).toString(), " bps; emergency ",
+                uint256(_plan.emergencyBps).toString(), " bps per ", uint256(_plan.emergencyPeriod).toString(), "s; max cap ",
+                uint256(maxCapBps).toString(), " bps"
+            )
+        );
+        _set(
+            "vow.next",
+            current.end == 0
+                ? "none"
+                : string.concat(
+                    current.emergency ? "emergency " : "sale ", uint256(current.amount).toString(), " from ",
+                    uint256(current.start).toString(), " to ", uint256(current.end).toString(), " sold ",
+                    uint256(current.sold).toString(), " payTo ", Strings.toHexString(current.payTo)
+                )
+        );
+        _set(
+            "vow.record",
+            string.concat(
+                "windows ", windowsOpened.toString(), "; sold ", totalSold.toString(), "; expired ",
+                totalExpired.toString(), "; held ", token.balanceOf(address(this)).toString()
+            )
+        );
+    }
+
+    function _set(string memory key, string memory value) internal {
+        try resolver.setText(ensName, key, value) {} catch {}
+    }
+
+    // ---------------------------------------------------------------- helpers
+
+    /// @dev sqrtP * sqrt(1 / (1 - bps/1e4)): the sqrtPrice at which ETH-per-token has fallen by `bps`.
+    function _raise(uint160 sqrtP, uint16 bps) internal pure returns (uint160) {
+        uint256 factor = Math.sqrt(1e40 / (10_000 - uint256(bps))); // 1e18 * sqrt(1/(1-f))
+        uint256 r = uint256(sqrtP) * factor / 1e18;
+        if (r >= TickMath.MAX_SQRT_PRICE) return TickMath.MAX_SQRT_PRICE - 1;
+        return uint160(r);
+    }
+
+    function _sendEth(address to, uint256 amount) internal {
+        if (amount == 0) return;
+        (bool ok,) = to.call{value: amount}("");
+        if (!ok) revert EthTransferFailed();
+    }
+}

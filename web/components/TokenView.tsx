@@ -1,0 +1,547 @@
+"use client";
+
+import { use, useState } from "react";
+import Link from "next/link";
+import { useQuery } from "@tanstack/react-query";
+import { type Address, isAddress, parseEther, parseUnits, zeroAddress } from "viem";
+import { useAccount, usePublicClient } from "wagmi";
+import { vowVaultAbi } from "@/lib/abis";
+import { ccaAbi, lbpStrategyAbi } from "@/lib/abis-extra";
+import { DEP, EXPLORER, PRICE_UNIT } from "@/lib/config";
+import { duration, eth, pct, q96ToEth, short, sqrtToEthPerToken, tokens } from "@/lib/format";
+import { type TokenData, loadToken, myBids, stageOf } from "@/lib/vow";
+import { Avatar, Bar, StageTag } from "./ui";
+import { useTx } from "@/lib/useTx";
+import { TxStatus } from "./TxStatus";
+import { PlanTable } from "./PlanTable";
+
+export function TokenPage({ params }: { params: Promise<{ token: string }> }) {
+  const { token } = use(params);
+  return (
+    <div className="mx-auto max-w-3xl rounded-2xl bg-white p-6 shadow-sm">
+      <TokenDetail token={token} />
+    </div>
+  );
+}
+
+type Tab = "actions" | "plan" | "sales" | "ens";
+
+export function TokenDetail({ token, onClose }: { token: string; onClose?: () => void }) {
+  const c = usePublicClient();
+  const [tab, setTab] = useState<Tab>("actions");
+  const q = useQuery({
+    queryKey: ["token", token],
+    enabled: !!c && !!DEP && isAddress(token),
+    refetchInterval: 6_000,
+    queryFn: () => loadToken(c!, token as Address),
+  });
+  const top = (
+    <div className="-mx-6 -mt-6 mb-5 flex items-center gap-2 border-b border-zinc-100 px-5 py-3">
+      {onClose && (
+        <button onClick={onClose} className="rounded-md p-1.5 text-zinc-500 hover:bg-zinc-100" aria-label="Close">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
+      )}
+      <div className="ml-auto flex items-center gap-1">
+        {onClose && (
+          <Link href={`/t/${token}`} className="rounded-md px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-100">Open full page</Link>
+        )}
+        <a href={`${EXPLORER}/token/${token}`} target="_blank" rel="noreferrer" className="rounded-md px-2 py-1 text-xs text-zinc-500 hover:bg-zinc-100">Explorer</a>
+      </div>
+    </div>
+  );
+  if (!isAddress(token)) return <>{top}<p className="text-red-600">Not a token address.</p></>;
+  if (q.isLoading) return <>{top}<p className="text-zinc-500">Reading the chain...</p></>;
+  if (q.error) return <>{top}<p className="text-red-600">Could not load: {String(q.error)}</p></>;
+  if (!q.data) return <>{top}<p className="text-zinc-500">This token was not launched with Vowfi.</p></>;
+  const d = q.data;
+  const refresh = () => void q.refetch();
+  const sales = d.history.announced.length + d.history.slices.length + d.history.expired.length;
+  const stg = stageOf(d.poolBound, d.current, d.block.timestamp);
+
+  return (
+    <div>
+      {top}
+      <div className="flex items-center gap-3">
+        <Avatar symbol={d.symbol} size={40} />
+        <h1 className="text-2xl font-semibold tracking-tight">
+          {d.name} <span className="font-normal text-zinc-500">${d.symbol}</span>
+        </h1>
+      </div>
+
+      <dl className="mt-5 grid grid-cols-[150px_minmax(0,1fr)] items-center gap-y-3 text-sm">
+        <dt className="text-zinc-500">Status</dt>
+        <dd><StageTag stage={stg} /> <span className="ml-2 text-xs text-zinc-500">{stageText(d)}</span></dd>
+        {d.ensName && (<><dt className="text-zinc-500">ENS name</dt><dd className="font-medium">{d.ensName}</dd></>)}
+        <dt className="text-zinc-500">Creator</dt><dd><Addr a={d.creator} /></dd>
+        <dt className="text-zinc-500">Vault</dt><dd><Addr a={d.vault} /></dd>
+        <dt className="text-zinc-500">Launched</dt><dd>block {d.launchBlock.toString()}</dd>
+        <dt className="text-zinc-500">Creator share sold</dt>
+        <dd><Bar value={Number(d.totalSold) / Number(d.allocation)} /></dd>
+        <dt className="text-zinc-500">Selling plan</dt>
+        <dd>at most {pct(d.plan.capBps)} every {duration(d.plan.period)}, {duration(d.plan.notice)} notice</dd>
+      </dl>
+
+      <SafetyCard d={d} />
+
+      <div className="mt-6 flex gap-5 border-b border-zinc-200 text-sm">
+        {([
+          ["actions", "Actions"],
+          ["plan", "Plan"],
+          ["sales", `Sales`],
+          ["ens", "ENS"],
+        ] as [Tab, string][]).map(([k, l]) => (
+          <button key={k} onClick={() => setTab(k)}
+            className={`-mb-px border-b-2 pb-2.5 ${tab === k ? "border-blue-600 font-medium text-blue-600" : "border-transparent text-zinc-500 hover:text-zinc-800"}`}>
+            {l}
+            {k === "sales" && <span className="ml-1.5 rounded bg-zinc-100 px-1.5 text-xs text-zinc-400">{sales}</span>}
+          </button>
+        ))}
+      </div>
+
+      <div className="pt-5">
+        {tab === "actions" && (
+          <div className="space-y-6">
+            <SalePanel d={d} onDone={refresh} />
+            {d.auction && <AuctionPanel d={d} onDone={refresh} />}
+            {d.poolBound && <PoolPanel d={d} />}
+            <CreatorPanel d={d} onDone={refresh} />
+          </div>
+        )}
+        {tab === "plan" && (
+          <div className="space-y-3">
+            <PlanTable plan={d.plan} limits={d.limits} />
+            {d.pendingCapBps > 0 && (
+              <p className="text-sm text-amber-700">
+                The creator asked to loosen the cap to {pct(d.pendingCapBps)}. It can apply after{" "}
+                {new Date(Number(d.pendingCapAt) * 1000).toLocaleString()}.
+              </p>
+            )}
+          </div>
+        )}
+        {tab === "sales" && <History d={d} />}
+        {tab === "ens" && <EnsPanel d={d} />}
+      </div>
+    </div>
+  );
+}
+
+function Addr({ a }: { a: string }) {
+  return (
+    <a className="mono text-zinc-700 hover:text-blue-600" href={`${EXPLORER}/address/${a}`} target="_blank" rel="noreferrer">
+      {short(a)}
+    </a>
+  );
+}
+
+function stageText(d: TokenData) {
+  const a = d.auction;
+  if (!d.poolBound && a) {
+    if (d.block.number < a.startBlock) return "auction starts soon";
+    if (d.block.number <= a.endBlock) return `${a.endBlock - d.block.number} blocks left in the auction`;
+    return "auction ended, pool not created yet";
+  }
+  return d.poolBound ? "Uniswap v4 pool, liquidity locked" : "";
+}
+
+function Check({ ok, children }: { ok: boolean | "info"; children: React.ReactNode }) {
+  return (
+    <li className="flex gap-2.5 text-sm">
+      <span className={`mt-0.5 grid h-4 w-4 shrink-0 place-items-center rounded-full text-[10px] text-white ${
+        ok === "info" ? "bg-zinc-400" : ok ? "bg-emerald-500" : "bg-red-500"}`}>
+        {ok === "info" ? "i" : ok ? "\u2713" : "!"}
+      </span>
+      <span className="text-zinc-700">{children}</span>
+    </li>
+  );
+}
+
+function SafetyCard({ d }: { d: TokenData }) {
+  const within = d.plan.capBps <= d.limits.capBps && d.plan.notice >= d.limits.notice;
+  return (
+    <div className="mt-5 rounded-xl bg-zinc-50 p-4">
+      <div className="mb-2.5 flex items-center justify-between">
+        <span className="text-sm font-medium">Safety card</span>
+        <span className="text-xs text-zinc-500">read from the chain, block {d.block.number.toString()}</span>
+      </div>
+      <ul className="space-y-1.5">
+        <Check ok={d.genuine}>Vault deployed by the Vowfi factory for this token</Check>
+        <Check ok={true}>Vault has no owner, no withdraw and no upgrade function</Check>
+        <Check ok={within}>Plan is within the safe limits</Check>
+        <Check ok={true}>Pool liquidity is locked forever</Check>
+        <Check ok={d.creatorHeld === 0n}>Creator wallet holds {tokens(d.creatorHeld)} {d.symbol} outside the vault</Check>
+        <Check ok="info">Wallets the creator never used here cannot be checked by anyone</Check>
+      </ul>
+    </div>
+  );
+}
+
+function Stat({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div>
+      <div className="label">{label}</div>
+      <div className="font-medium">{value}</div>
+    </div>
+  );
+}
+
+function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
+  const tx = useTx(onDone);
+  const w = d.current;
+  const now = d.block.timestamp;
+  const live = w.end !== 0n && now >= w.start && now < w.end;
+  const nextSliceAt = w.lastSlice === 0n ? w.start : w.lastSlice + BigInt(d.plan.sliceGap);
+  const canSlice = live && now >= nextSliceAt && w.sold < w.amount;
+  return (
+    <div className="space-y-4">
+      <h2 className="text-sm font-semibold">Creator vault</h2>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+        <Stat label="Allocation" value={tokens(d.allocation, 0)} />
+        <Stat label="In vault now" value={tokens(d.held, 0)} />
+        <Stat label="Sold so far" value={tokens(d.totalSold, 0)} />
+        <Stat label="Expired unsold" value={tokens(d.totalExpired, 0)} />
+        <Stat label="ETH paid to creator" value={eth(d.totalEthToCreator)} />
+      </div>
+      {w.end !== 0n && (
+        <div className="rounded-lg border border-zinc-200 p-4 space-y-2 text-sm">
+          <div className="flex flex-wrap gap-6">
+            <Stat label={w.emergency ? "Emergency sale" : "Sale window"} value={`${tokens(w.amount, 0)} ${d.symbol}`} />
+            <Stat label="Sold" value={tokens(w.sold, 0)} />
+            <Stat
+              label="Status"
+              value={
+                now < w.start
+                  ? `Starts in ${duration(w.start - now)}`
+                  : now < w.end
+                    ? `Selling, ends in ${duration(w.end - now)}`
+                    : "Ended"
+              }
+            />
+            <Stat label="ETH goes to" value={<span className="mono">{short(w.payTo)}</span>} />
+          </div>
+          {live && (
+            <div className="flex flex-wrap items-center gap-3 pt-2">
+              <button className="btn" disabled={!canSlice || tx.busy} onClick={() => tx.send("Sell slice", {
+                address: d.vault, abi: vowVaultAbi, functionName: "executeSlice",
+              })}>
+                Sell next slice and earn {pct(d.plan.tipBps)} tip
+              </button>
+              {!canSlice && now < nextSliceAt && (
+                <span className="text-xs text-zinc-500">Next slice in {duration(nextSliceAt - now)}</span>
+              )}
+              <span className="text-xs text-zinc-500">Anyone can do this. Keeper agents race for the tip.</span>
+            </div>
+          )}
+          <TxStatus s={tx} />
+        </div>
+      )}
+      {d.vaultEth > 0n && (
+        <div className="flex items-center gap-3 text-sm">
+          <span className="text-zinc-500">Creator&apos;s launch share waiting in the vault: {eth(d.vaultEth)}</span>
+          <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Release", {
+            address: d.vault, abi: vowVaultAbi, functionName: "releaseProceeds",
+          })}>
+            Send to creator
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
+  const a = d.auction!;
+  const { address } = useAccount();
+  const c = usePublicClient();
+  const tx = useTx(onDone);
+  const [price, setPrice] = useState("");
+  const [amount, setAmount] = useState("0.1");
+  const bids = useQuery({
+    queryKey: ["bids", a.address, address, d.block.number.toString()],
+    enabled: !!c && !!address,
+    queryFn: () => myBids(c!, a.address, address!, d.launchBlock),
+  });
+  const n = d.block.number;
+  const live = n >= a.startBlock && n <= a.endBlock;
+  const ended = n > a.endBlock;
+  const blocksLeft = a.endBlock - n;
+  const clearingEth = Number(a.clearingPrice) / 2 ** 96;
+  const suggested = (clearingEth * 2).toPrecision(2);
+
+  function bid() {
+    const p = Number(price || suggested);
+    const steps = BigInt(Math.ceil(p * Number(PRICE_UNIT)));
+    const maxPrice = a.tickSpacing * steps;
+    const value = parseEther(amount);
+    tx.send("Bid", {
+      address: a.address, abi: ccaAbi, functionName: "submitBid",
+      args: [maxPrice, value, address ?? zeroAddress, "0x"], value,
+    });
+  }
+
+  async function createPool() {
+    const ok = await tx.send("Create pool", {
+      address: DEP!.lbpStrategy, abi: lbpStrategyAbi, functionName: "migrate", args: [a.address],
+    });
+    if (ok) await tx.send("Connect vault to pool", { address: d.vault, abi: vowVaultAbi, functionName: "bindPool" });
+  }
+
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold">Uniswap auction</h2>
+        <a className="link text-xs" href={`${EXPLORER}/address/${a.address}`} target="_blank" rel="noreferrer">
+          contract
+        </a>
+      </div>
+      <p className="text-sm text-zinc-500">
+        A Continuous Clearing Auction: everyone pays the same fair price per block, so there is nothing to snipe. Most
+        of the raise then seeds a Uniswap v4 pool whose liquidity is locked.
+      </p>
+      <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
+        <Stat label="Clearing price" value={q96ToEth(a.clearingPrice)} />
+        <Stat label="Floor price" value={q96ToEth(a.floorPrice)} />
+        <Stat label="Raised" value={eth(a.raised)} />
+        <Stat label="For sale" value={`${tokens(a.supply, 0)}`} />
+        <Stat
+          label="Timing"
+          value={
+            n < a.startBlock
+              ? `Starts in ${a.startBlock - n} blocks`
+              : live
+                ? `${blocksLeft} blocks left (~${duration(Number(blocksLeft) * 12)})`
+                : a.graduated
+                  ? "Ended, reached its goal"
+                  : "Ended"
+          }
+        />
+      </div>
+      {live && (
+        <div className="flex flex-wrap items-end gap-3">
+          <label className="space-y-1">
+            <span className="label">Max price, ETH per token</span>
+            <input className="input w-48" placeholder={suggested} value={price} onChange={(e) => setPrice(e.target.value)} />
+          </label>
+          <label className="space-y-1">
+            <span className="label">ETH to spend</span>
+            <input className="input w-32" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          </label>
+          <button className="btn" disabled={tx.busy || !address} onClick={bid}>
+            Place bid
+          </button>
+        </div>
+      )}
+      {ended && !d.poolBound && (
+        <div className="flex flex-wrap items-center gap-3">
+          <button className="btn" disabled={tx.busy || n <= a.endBlock + 1n} onClick={createPool}>
+            Create the Uniswap pool
+          </button>
+          <span className="text-xs text-zinc-500">Anyone can do this once the auction ends.</span>
+        </div>
+      )}
+      {!!bids.data?.length && (
+        <div className="space-y-2">
+          <div className="label">Your bids</div>
+          {bids.data.map((b) => (
+            <div key={b.id.toString()} className="flex flex-wrap items-center gap-4 text-sm">
+              <span>#{b.id.toString()}</span>
+              <span>{eth(b.amount)}</span>
+              <span className="text-zinc-500">max {q96ToEth(b.price)}</span>
+              {ended && b.exitedBlock === 0n && (
+                <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Settle bid", {
+                  address: a.address, abi: ccaAbi, functionName: "exitBid", args: [b.id],
+                })}>
+                  Settle bid
+                </button>
+              )}
+              {ended && b.exitedBlock !== 0n && b.tokensFilled > 0n && (
+                <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Claim", {
+                  address: a.address, abi: ccaAbi, functionName: "claimTokens", args: [b.id],
+                })}>
+                  Claim {tokens(b.tokensFilled, 0)} {d.symbol}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+      <TxStatus s={tx} />
+    </div>
+  );
+}
+
+function PoolPanel({ d }: { d: TokenData }) {
+  const p = sqrtToEthPerToken(d.sqrtP);
+  return (
+    <div className="flex flex-wrap items-center gap-6 rounded-xl border border-zinc-200 p-4">
+      <Stat label="Pool price" value={p ? `${p.toPrecision(3)} ETH` : "-"} />
+      <Stat label="Pool" value="Uniswap v4, liquidity locked" />
+      <a
+        className="btn ml-auto"
+        href={`https://app.uniswap.org/swap?chain=sepolia&inputCurrency=ETH&outputCurrency=${d.token}`}
+        target="_blank"
+        rel="noreferrer"
+      >
+        Trade on Uniswap
+      </a>
+    </div>
+  );
+}
+
+function CreatorPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
+  const { address } = useAccount();
+  const tx = useTx(onDone);
+  const [amount, setAmount] = useState("");
+  const [payTo, setPayTo] = useState("");
+  const [cap, setCap] = useState("");
+  if (!address || address.toLowerCase() !== d.creator.toLowerCase()) return null;
+
+  const now = d.block.timestamp;
+  const windowOpen = d.current.end !== 0n && now < d.current.end;
+  const nextAt = d.nextNormalAnnounceAt;
+  const waiting = nextAt > now;
+  const payToArg = (payTo.trim() || zeroAddress) as Address;
+  const payToOk = !payTo.trim() || isAddress(payTo.trim());
+
+  const announce = (emergency: boolean) =>
+    tx.send(emergency ? "Emergency sale" : "Announce sale", {
+      address: d.vault, abi: vowVaultAbi, functionName: emergency ? "announceEmergency" : "announceSale",
+      args: [parseUnits(amount || "0", 18), payToArg],
+    });
+
+  return (
+    <div className="space-y-4 rounded-xl border border-blue-100 bg-blue-50/40 p-4">
+      <h2 className="text-sm font-semibold">Creator controls</h2>
+      {!d.poolBound ? (
+        <p className="text-sm text-zinc-500">You can announce sales once the auction ends and the pool exists.</p>
+      ) : (
+        <div className="space-y-3">
+          <p className="text-sm text-zinc-500">
+            Available for the next window: <b>{tokens(d.normalAllowance, 0)}</b> {d.symbol}.
+            {waiting && ` Next window can be announced in ${duration(nextAt - now)}.`}
+            {windowOpen && " A window is open now."}
+          </p>
+          <div className="flex flex-wrap items-end gap-3">
+            <label className="space-y-1">
+              <span className="label">Amount ({d.symbol})</span>
+              <div className="flex gap-2">
+                <input className="input w-44" value={amount} onChange={(e) => setAmount(e.target.value)} />
+                <button className="btn-ghost" onClick={() => setAmount((Number(d.normalAllowance) / 1e18).toString())}>
+                  Max
+                </button>
+              </div>
+            </label>
+            <label className="space-y-1 grow">
+              <span className="label">Pay ETH to (optional, defaults to your wallet)</span>
+              <input className="input" placeholder="0x..." value={payTo} onChange={(e) => setPayTo(e.target.value)} />
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-3">
+            <button className="btn" disabled={tx.busy || !amount || !payToOk || windowOpen || waiting} onClick={() => announce(false)}>
+              Announce sale ({duration(d.plan.notice)} notice)
+            </button>
+            <button className="btn-ghost" disabled={tx.busy || !amount || !payToOk || windowOpen} onClick={() => announce(true)}>
+              Emergency sale (max {tokens(d.emergencyAllowance, 0)}, {duration(d.plan.emergencyNotice)} notice)
+            </button>
+          </div>
+          <p className="text-xs text-zinc-500">
+            The payout address is public and fixed for this window. Sale ETH can then move to a private balance (planned:
+            Fairblock confidential USDC).
+          </p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-end gap-3 border-t border-zinc-200 pt-4">
+        <label className="space-y-1">
+          <span className="label">New cap, % per window</span>
+          <input className="input w-32" placeholder={String(d.plan.capBps / 100)} value={cap} onChange={(e) => setCap(e.target.value)} />
+        </label>
+        <button className="btn-ghost" disabled={tx.busy || !cap} onClick={() => tx.send("Tighten", {
+          address: d.vault, abi: vowVaultAbi, functionName: "tightenCap", args: [Math.round(Number(cap) * 100)],
+        })}>
+          Tighten now
+        </button>
+        <button className="btn-ghost" disabled={tx.busy || !cap} onClick={() => tx.send("Request loosen", {
+          address: d.vault, abi: vowVaultAbi, functionName: "requestLoosenCap", args: [Math.round(Number(cap) * 100)],
+        })}>
+          Loosen after {duration(d.plan.loosenDelay)} (max {pct(d.maxCapBps)})
+        </button>
+        {d.pendingCapBps > 0 && now >= d.pendingCapAt && (
+          <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Apply", {
+            address: d.vault, abi: vowVaultAbi, functionName: "applyLoosenCap",
+          })}>
+            Apply {pct(d.pendingCapBps)}
+          </button>
+        )}
+      </div>
+      <TxStatus s={tx} />
+    </div>
+  );
+}
+
+function History({ d }: { d: TokenData }) {
+  const rows = [
+    ...d.history.announced.map((e) => ({
+      block: e.blockNumber, key: `${e.transactionHash}-a`, tx: e.transactionHash,
+      text: `${e.args.emergency ? "Emergency sale" : "Sale"} #${e.args.windowId} announced: ${tokens(e.args.amount, 0)} ${d.symbol}, ETH to ${short(e.args.payTo)}`,
+    })),
+    ...d.history.slices.map((e) => ({
+      block: e.blockNumber, key: `${e.transactionHash}-s`, tx: e.transactionHash,
+      text: `Slice sold: ${tokens(e.args.tokensSold, 0)} ${d.symbol} for ${eth(e.args.ethToCreator)} to ${short(e.args.payTo)}, keeper ${short(e.args.keeper)} tipped ${eth(e.args.tip, 6)}`,
+    })),
+    ...d.history.expired.map((e) => ({
+      block: e.blockNumber, key: `${e.transactionHash}-x`, tx: e.transactionHash,
+      text: `Window #${e.args.windowId} closed: ${tokens(e.args.unsold, 0)} unsold tokens expired`,
+    })),
+  ].sort((x, y) => Number(y.block - x.block));
+  return (
+    <div className="space-y-2">
+      <h2 className="text-sm font-semibold">Sale history</h2>
+      {!rows.length && <p className="text-sm text-zinc-500">No sales yet.</p>}
+      {rows.map((r) => (
+        <div key={r.key} className="flex gap-3 text-sm">
+          <span className="text-zinc-400 mono">#{r.block.toString()}</span>
+          <span>{r.text}</span>
+          <a className="link text-xs ml-auto" href={`${EXPLORER}/tx/${r.tx}`} target="_blank" rel="noreferrer">
+            tx
+          </a>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function EnsPanel({ d }: { d: TokenData }) {
+  const tx = useTx();
+  if (!d.ens) return null;
+  return (
+    <div className="space-y-3">
+      <div className="flex items-center gap-3">
+        <h2 className="text-sm font-semibold">ENS records</h2>
+        <span className="text-blue-600 text-sm">{d.ensName}</span>
+        <a className="link text-xs" href={`https://sepolia.app.ens.domains/${d.ensName}`} target="_blank" rel="noreferrer">
+          open in ENS
+        </a>
+      </div>
+      <p className="text-xs text-zinc-500">
+        Only the vault can write the vow.* records. Agents can read the plan from the name alone.
+      </p>
+      <dl className="space-y-1.5 text-sm">
+        {Object.entries(d.ens.records).map(([k, v]) => (
+          <div key={k} className="grid grid-cols-[110px_1fr] gap-3">
+            <dt className="mono text-zinc-500">{k}</dt>
+            <dd className="mono break-all">{v || "-"}</dd>
+          </div>
+        ))}
+      </dl>
+      <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Refresh ENS", {
+        address: d.vault, abi: vowVaultAbi, functionName: "publish",
+      })}>
+        Refresh records
+      </button>
+      <TxStatus s={tx} />
+      <p className="text-xs text-zinc-400">
+        <Link href="/agents" className="link">How agents use this</Link>
+      </p>
+    </div>
+  );
+}

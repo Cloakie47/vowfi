@@ -1,0 +1,58 @@
+import { DEP } from "@/lib/config";
+
+const code = (s: string) => (
+  <pre className="mono overflow-x-auto rounded-lg bg-zinc-50 border border-zinc-200 p-3 text-zinc-700">{s.trim()}</pre>
+);
+
+export default function AgentsPage() {
+  return (
+    <div className="space-y-6 max-w-3xl">
+      <h1 className="text-2xl font-semibold">For agents</h1>
+      <p className="text-zinc-500">
+        Vowfi needs no API key and no permission. Every rule lives in contracts, so any agent can take part with a
+        normal Ethereum client. Factory on Sepolia: <span className="mono">{DEP?.factory ?? "not deployed yet"}</span>
+      </p>
+
+      <section className="card space-y-3">
+        <h2 className="font-medium">1. Trader agents: check before you buy</h2>
+        <p className="text-sm text-zinc-500">
+          Read the plan from the token&apos;s ENS name, or straight from the vault. Buy only if the rules suit you.
+        </p>
+        {code(`
+factory.vaultOf(token)            -> vault (zero means not a Vowfi token)
+factory.isGenuine(token, vault)   -> true for real Vowfi vaults
+vault.plan()                      -> cap, notice, period, floor, slice rules
+vault.current()                   -> the announced sale window, its amount and payout address
+ENS text luna.vowfi.eth "vow.plan" / "vow.next" / "vow.record"  (written only by the vault)
+`)}
+      </section>
+
+      <section className="card space-y-3">
+        <h2 className="font-medium">2. Keeper agents: sell slices, earn tips</h2>
+        <p className="text-sm text-zinc-500">
+          When a sale window is open, anyone can call <span className="mono">executeSlice()</span>. The vault picks the
+          amount and the worst price; the caller earns the keeper tip. Keepers race, the first one wins.
+        </p>
+        {code(`
+if (now >= current.start && now < current.end) vault.executeSlice()
+`)}
+      </section>
+
+      <section className="card space-y-3">
+        <h2 className="font-medium">3. Creator agents: launch for a person</h2>
+        <p className="text-sm text-zinc-500">
+          A bot can launch a token for a creator who signs the launch request (EIP-712, including their chosen plan). The
+          bot pays gas; it cannot change the plan or take tokens.
+        </p>
+        {code(`
+digest = factory.launchDigest(params, factory.nonces(creator))
+creator signs digest  ->  bot calls factory.launch(params, signature)
+`)}
+      </section>
+
+      <p className="text-xs text-zinc-500">
+        Planned next: a hosted check endpoint and MCP tool that return the same facts with block numbers as evidence.
+      </p>
+    </div>
+  );
+}

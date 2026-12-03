@@ -1,0 +1,42 @@
+@import "tailwindcss";
+
+/* Clean light workspace: grey canvas, white panels, one blue accent, pastel stage tags. */
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, "Segoe UI", sans-serif;
+}
+
+:root {
+  color-scheme: light;
+}
+
+body {
+  background: #e9eaed;
+  color: #18181b;
+}
+
+@layer components {
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-3.5 py-2 text-sm font-medium text-white shadow-sm hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 rounded-lg border border-zinc-200 bg-white px-3.5 py-2 text-sm font-medium text-zinc-800 shadow-sm hover:bg-zinc-50 disabled:opacity-40 disabled:cursor-not-allowed;
+  }
+  .card {
+    @apply rounded-xl border border-zinc-200 bg-white p-5;
+  }
+  .label {
+    @apply text-xs text-zinc-500;
+  }
+  .input {
+    @apply w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100;
+  }
+  .link {
+    @apply text-blue-600 hover:underline;
+  }
+  .mono {
+    @apply font-mono text-xs;
+  }
+  .tag {
+    @apply inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium;
+  }
+}

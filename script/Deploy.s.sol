@@ -1,0 +1,82 @@
+// SPDX-License-Identifier: MIT
+pragma solidity 0.8.26;
+
+import {Script, console} from "forge-std/Script.sol";
+import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {VowVault} from "../src/VowVault.sol";
+import {VowFactory} from "../src/VowFactory.sol";
+import {VowLiquidityLock} from "../src/VowLiquidityLock.sol";
+import {VowEns, IVerifiableFactory} from "../src/VowEns.sol";
+import {ILiquidityLauncher, IUERC20Factory} from "../src/interfaces/IUniswapLaunch.sol";
+
+/// Deploys Vowfi on Ethereum Sepolia (or a local fork of it).
+///   forge script script/Deploy.s.sol --rpc-url sepolia --broadcast --slow
+/// DEMO_CLOCK=true (default) compresses the plan clock so a demo fits in minutes:
+/// 48h notice -> 2 min, 30 days between sales -> 10 min. Shown as "demo clock" in the app.
+contract Deploy is Script {
+    address constant LAUNCHER = 0x0000FffFBE8efE702c8703aE3477FF5dE3d319C0;
+    address constant UERC20_FACTORY = 0x000000e200088D55C39a11F609E5F667729ad49b;
+    address constant TOKEN_SPLITTER = 0x8B7DCeb5639DB986FCf86606C74e6300C40FE3cd;
+    address constant LBP_STRATEGY = 0x95434E898Af471945Cab33D5064d2aC1A6Ba2000;
+    address constant POOL_MANAGER = 0xE03A1074c86CFeDd5C142C4F04F1a1536e203543;
+    address constant VERIFIABLE_FACTORY = 0xDa70306C98E97eCe36F997a21368e53298572991;
+    address constant USER_REGISTRY_IMPL = 0x9BD8a88719068D09ecee662f36C0E3856708366a;
+    address constant RESOLVER_IMPL = 0x115eb53F0c60696633855F90b138178Fb40b2b2C;
+
+    function limits(bool demo) public pure returns (VowVault.Plan memory) {
+        return VowVault.Plan({
+            capBps: 500,
+            emergencyBps: 200,
+            floorBps: 1000,
+            sliceBps: 2500,
+            impactBps: 200,
+            tipBps: 10,
+            notice: demo ? 120 : 48 hours,
+            window: demo ? 300 : 72 hours,
+            period: demo ? 600 : 30 days,
+            emergencyNotice: demo ? 30 : 6 hours,
+            emergencyPeriod: demo ? 1800 : 90 days,
+            sliceGap: demo ? 30 : 1 hours,
+            loosenDelay: demo ? 600 : 30 days
+        });
+    }
+
+    function run() external {
+        require(block.chainid == 11155111, "Ethereum Sepolia only");
+        bool demo = vm.envOr("DEMO_CLOCK", true);
+        uint256 ensSalt = vm.envOr("ENS_SALT", uint256(1));
+
+        vm.startBroadcast();
+        VowLiquidityLock lock = new VowLiquidityLock();
+        VowEns ens = new VowEns(IVerifiableFactory(VERIFIABLE_FACTORY), USER_REGISTRY_IMPL, RESOLVER_IMPL, ensSalt);
+        VowFactory factory = new VowFactory(
+            ILiquidityLauncher(LAUNCHER),
+            IUERC20Factory(UERC20_FACTORY),
+            TOKEN_SPLITTER,
+            LBP_STRATEGY,
+            IPoolManager(POOL_MANAGER),
+            address(lock),
+            ens,
+            limits(demo)
+        );
+        ens.setFactory(address(factory));
+        vm.stopBroadcast();
+
+        string memory o = "deploy";
+        vm.serializeUint(o, "chainId", block.chainid);
+        vm.serializeUint(o, "deployBlock", block.number);
+        vm.serializeBool(o, "demoClock", demo);
+        vm.serializeAddress(o, "factory", address(factory));
+        vm.serializeAddress(o, "ens", address(ens));
+        vm.serializeAddress(o, "ensRegistry", ens.registry());
+        vm.serializeAddress(o, "liquidityLock", address(lock));
+        vm.serializeAddress(o, "launcher", LAUNCHER);
+        vm.serializeAddress(o, "lbpStrategy", LBP_STRATEGY);
+        string memory json = vm.serializeAddress(o, "poolManager", POOL_MANAGER);
+        string memory file = vm.envOr("DEPLOYMENTS_FILE", string("deployments/sepolia.json"));
+        vm.writeJson(json, file);
+        console.log("factory", address(factory));
+        console.log("ens", address(ens));
+        console.log("written to", file);
+    }
+}

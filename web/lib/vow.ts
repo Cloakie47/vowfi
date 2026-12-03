@@ -1,0 +1,238 @@
+import {
+  type Address,
+  type PublicClient,
+  decodeFunctionResult,
+  encodeAbiParameters,
+  encodeFunctionData,
+  keccak256,
+  zeroAddress,
+} from "viem";
+import { namehash } from "viem/ens";
+import { vowFactoryAbi, vowVaultAbi, vowEnsAbi } from "./abis";
+import { ccaAbi, erc20Abi, poolManagerAbi, resolverAbi } from "./abis-extra";
+import { DEP } from "./config";
+import { dnsDecode } from "./format";
+
+export type Plan = {
+  capBps: number;
+  emergencyBps: number;
+  floorBps: number;
+  sliceBps: number;
+  impactBps: number;
+  tipBps: number;
+  notice: number;
+  window: number;
+  period: number;
+  emergencyNotice: number;
+  emergencyPeriod: number;
+  sliceGap: number;
+  loosenDelay: number;
+};
+
+type WindowTuple = readonly [bigint, bigint, bigint, bigint, bigint, boolean, bigint, Address];
+/// `current()` is a public struct getter, so viem returns a tuple. Name its fields.
+export function toWindow(w: WindowTuple) {
+  const [amount, sold, start, end, lastSlice, emergency, maxSqrtPriceX96, payTo] = w;
+  return { amount, sold, start, end, lastSlice, emergency, maxSqrtPriceX96, payTo };
+}
+
+export async function listTokens(c: PublicClient): Promise<Address[]> {
+  const f = DEP!.factory;
+  const n = await c.readContract({ address: f, abi: vowFactoryAbi, functionName: "tokenCount" });
+  const ids = Array.from({ length: Number(n) }, (_, i) => BigInt(i));
+  const out = await Promise.all(
+    ids.map((i) => c.readContract({ address: f, abi: vowFactoryAbi, functionName: "allTokens", args: [i] })),
+  );
+  return out.reverse(); // newest first
+}
+
+export async function findAuction(c: PublicClient, token: Address, vault: Address, launchBlock: bigint) {
+  const logs = await c.getLogs({
+    address: token,
+    event: erc20Abi[4],
+    fromBlock: launchBlock,
+    toBlock: launchBlock,
+  });
+  const skip = new Set([zeroAddress, vault, DEP!.lbpStrategy, DEP!.launcher].map((a) => a.toLowerCase()));
+  const hit = logs.find((l) => l.args.to && !skip.has(l.args.to.toLowerCase()));
+  return hit?.args.to as Address | undefined;
+}
+
+export async function poolSqrtPrice(c: PublicClient, vault: Address) {
+  const key = await c.readContract({ address: vault, abi: vowVaultAbi, functionName: "poolKey" });
+  const id = keccak256(
+    encodeAbiParameters(
+      [{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }],
+      [key.currency0, key.currency1, key.fee, key.tickSpacing, key.hooks],
+    ),
+  );
+  const slot = keccak256(encodeAbiParameters([{ type: "bytes32" }, { type: "uint256" }], [id, 6n]));
+  const word = await c.readContract({
+    address: DEP!.poolManager,
+    abi: poolManagerAbi,
+    functionName: "extsload",
+    args: [slot],
+  });
+  return BigInt(word) & ((1n << 160n) - 1n);
+}
+
+export async function ensText(c: PublicClient, label: string, dns: `0x${string}`, keys: string[]) {
+  const resolver = await c.readContract({
+    address: DEP!.ens,
+    abi: vowEnsAbi,
+    functionName: "resolverFor",
+    args: [label],
+  });
+  const node = namehash(`${label}.vowfi.eth`);
+  const out: Record<string, string> = {};
+  await Promise.all(
+    keys.map(async (k) => {
+      try {
+        const data = encodeFunctionData({ abi: resolverAbi, functionName: "text", args: [node, k] });
+        const raw = await c.readContract({ address: resolver, abi: resolverAbi, functionName: "resolve", args: [dns, data] });
+        out[k] = decodeFunctionResult({ abi: resolverAbi, functionName: "text", data: raw });
+      } catch {
+        out[k] = "";
+      }
+    }),
+  );
+  return { resolver, records: out };
+}
+
+export type Stage = "auction" | "trading" | "announced" | "selling";
+
+export function stageOf(poolBound: boolean, w: ReturnType<typeof toWindow>, now: bigint): Stage {
+  if (!poolBound) return "auction";
+  if (w.end !== 0n && now < w.start) return "announced";
+  if (w.end !== 0n && now < w.end) return "selling";
+  return "trading";
+}
+
+export async function loadSummary(c: PublicClient, token: Address, now: bigint) {
+  const f = DEP!.factory;
+  const vault = await c.readContract({ address: f, abi: vowFactoryAbi, functionName: "vaultOf", args: [token] });
+  const v = { address: vault, abi: vowVaultAbi } as const;
+  const [name, symbol, held, cur, poolBound, totalSold, ensName, allocation, plan, creator] = await Promise.all([
+    c.readContract({ address: token, abi: erc20Abi, functionName: "name" }),
+    c.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }),
+    c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [vault] }),
+    c.readContract({ ...v, functionName: "current" }),
+    c.readContract({ ...v, functionName: "poolBound" }),
+    c.readContract({ ...v, functionName: "totalSold" }),
+    c.readContract({ ...v, functionName: "ensName" }),
+    c.readContract({ ...v, functionName: "allocation" }),
+    c.readContract({ ...v, functionName: "plan" }),
+    c.readContract({ ...v, functionName: "creator" }),
+  ]);
+  const current = toWindow(cur);
+  return {
+    token, vault, name, symbol, held, current, poolBound, totalSold, allocation, plan, creator,
+    ens: dnsDecode(ensName), stage: stageOf(poolBound, current, now),
+  };
+}
+
+export type Summary = Awaited<ReturnType<typeof loadSummary>>;
+
+export async function loadAll(c: PublicClient) {
+  const [list, block] = await Promise.all([listTokens(c), c.getBlock()]);
+  const items = await Promise.all(list.map((t) => loadSummary(c, t, block.timestamp)));
+  return { items, now: block.timestamp };
+}
+
+export async function loadToken(c: PublicClient, token: Address) {
+  const f = DEP!.factory;
+  const [vault, launchBlock, limits] = await Promise.all([
+    c.readContract({ address: f, abi: vowFactoryAbi, functionName: "vaultOf", args: [token] }),
+    c.readContract({ address: f, abi: vowFactoryAbi, functionName: "launchBlock", args: [token] }),
+    c.readContract({ address: f, abi: vowFactoryAbi, functionName: "planLimits" }),
+  ]);
+  if (vault === zeroAddress) return null;
+  const v = { address: vault, abi: vowVaultAbi } as const;
+  const block = await c.getBlock();
+  const [
+    name, symbol, totalSupply, held, vaultEth, creator, allocation, plan, current, poolBound,
+    totalSold, totalExpired, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
+    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensNameRaw, genuine,
+  ] = await Promise.all([
+    c.readContract({ address: token, abi: erc20Abi, functionName: "name" }),
+    c.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }),
+    c.readContract({ address: token, abi: erc20Abi, functionName: "totalSupply" }),
+    c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [vault] }),
+    c.getBalance({ address: vault }),
+    c.readContract({ ...v, functionName: "creator" }),
+    c.readContract({ ...v, functionName: "allocation" }),
+    c.readContract({ ...v, functionName: "plan" }),
+    c.readContract({ ...v, functionName: "current" }),
+    c.readContract({ ...v, functionName: "poolBound" }),
+    c.readContract({ ...v, functionName: "totalSold" }),
+    c.readContract({ ...v, functionName: "totalExpired" }),
+    c.readContract({ ...v, functionName: "totalEthToCreator" }),
+    c.readContract({ ...v, functionName: "windowsOpened" }),
+    c.readContract({ ...v, functionName: "normalAllowance" }),
+    c.readContract({ ...v, functionName: "emergencyAllowance" }),
+    c.readContract({ ...v, functionName: "nextNormalAnnounceAt" }),
+    c.readContract({ ...v, functionName: "maxCapBps" }),
+    c.readContract({ ...v, functionName: "pendingCapBps" }),
+    c.readContract({ ...v, functionName: "pendingCapAt" }),
+    c.readContract({ ...v, functionName: "ensName" }),
+    c.readContract({ address: f, abi: vowFactoryAbi, functionName: "isGenuine", args: [token, vault] }),
+  ]);
+  const creatorHeld = await c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [creator] });
+
+  // The auction
+  const auctionAddr = await findAuction(c, token, vault, launchBlock);
+  let auction = null;
+  if (auctionAddr) {
+    const a = { address: auctionAddr, abi: ccaAbi } as const;
+    const [startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply] = await Promise.all([
+      c.readContract({ ...a, functionName: "startBlock" }),
+      c.readContract({ ...a, functionName: "endBlock" }),
+      c.readContract({ ...a, functionName: "floorPrice" }),
+      c.readContract({ ...a, functionName: "tickSpacing" }),
+      c.readContract({ ...a, functionName: "clearingPrice" }),
+      c.readContract({ ...a, functionName: "currencyRaised" }),
+      c.readContract({ ...a, functionName: "isGraduated" }),
+      c.readContract({ ...a, functionName: "totalSupply" }),
+    ]);
+    auction = { address: auctionAddr, startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply };
+  }
+
+  const sqrtP = poolBound ? await poolSqrtPrice(c, vault) : undefined;
+
+  // History
+  const [announced, slices, expired] = await Promise.all([
+    c.getContractEvents({ ...v, eventName: "SaleAnnounced", fromBlock: launchBlock }),
+    c.getContractEvents({ ...v, eventName: "SliceExecuted", fromBlock: launchBlock }),
+    c.getContractEvents({ ...v, eventName: "WindowExpired", fromBlock: launchBlock }),
+  ]);
+
+  const ensName = dnsDecode(ensNameRaw);
+  const label = ensName ? ensName.split(".")[0] : "";
+  const ens = label ? await ensText(c, label, ensNameRaw, ["vow.plan", "vow.next", "vow.record", "vow.vault"]) : null;
+
+  return {
+    token, vault, launchBlock, limits, block: { number: block.number, timestamp: block.timestamp },
+    name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
+    totalSold, totalExpired, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
+    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine,
+    auction, sqrtP, history: { announced, slices, expired },
+  };
+}
+
+export type TokenData = NonNullable<Awaited<ReturnType<typeof loadToken>>>;
+
+export async function myBids(c: PublicClient, auction: Address, owner: Address, fromBlock: bigint) {
+  const logs = await c.getContractEvents({
+    address: auction,
+    abi: ccaAbi,
+    eventName: "BidSubmitted",
+    args: { owner },
+    fromBlock,
+  });
+  return Promise.all(
+    logs.map(async (l) => {
+      const b = await c.readContract({ address: auction, abi: ccaAbi, functionName: "bids", args: [l.args.id!] });
+      return { id: l.args.id!, price: l.args.price!, amount: l.args.amount!, exitedBlock: b[2], tokensFilled: b[6] };
+    }),
+  );
+}
