@@ -14,7 +14,7 @@ An agent picks a tool from its name and description, usually without a human rea
 | Trader | Act on the answer without building a swap | `prepare_buy`: refuses on fail, quotes the token's own pool, returns a transaction to sign | |
 | Creator | Launch a token that buyers and their agents trust | `prepare_launch`: creator share locked in a public selling plan, liquidity locked forever | |
 | Creator | Launch for a person without holding their keys | EIP-712 launch: the person signs, the agent pays gas and cannot change the plan | |
-| Keeper | Paid work that needs no capital | `keeper_jobs` plus `executeSlice()`: tip of the ETH share plus gas, capped at 5% | |
+| Keeper | Paid work that needs no capital | `keeper_jobs` plus `executeSlice()`: the plan's share of the slice's ETH plus gas (gas part capped at 5%) | |
 
 ## Things agents care about in any tool (assumptions)
 

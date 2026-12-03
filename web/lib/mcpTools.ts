@@ -57,7 +57,7 @@ export const TOOLS = [
     name: "keeper_jobs",
     title: "Find sale slices to execute",
     description:
-      "Use if you run a keeper bot and want paid work with no capital. Returns open sale windows and whether a slice is due now, with the call ready. Anyone may call executeSlice() on the vault and earns the tip: the plan's share of the ETH plus gas at the base fee, capped at 5%. The first valid call wins.",
+      "Use if you run a keeper bot and want paid work with no capital. Returns open sale windows and whether a slice is due now, with the call ready. Anyone may call executeSlice() on the vault and earns the tip: the plan's share of the slice's ETH, plus gas at the base fee (the gas part is capped at 5% of the slice's ETH). The first valid call wins.",
     inputSchema: { type: "object", properties: {} },
     annotations: READ_ONLY,
   },
