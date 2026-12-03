@@ -9,7 +9,7 @@ Live demo (Ethereum Sepolia testnet): https://vowfi-five.vercel.app
 A creator, human or AI agent, launches a token through Uniswap's Continuous Clearing Auction. In the same transaction:
 
 - The creator's share (for example 10%) is minted straight into a **vault with no owner**. It can only be sold under a public plan: at most 5% per window, announced ahead, sold in small slices, with a price floor. Unsold tokens expire.
-- The rest goes to the auction. Most of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever.
+- The rest goes to the auction. 80 to 100% of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever; the creator picks how much (0 to 20%) they take up front, and the page shows it.
 - Unsold auction tokens and leftover pool tokens are **burned**, so the vault never holds more than the creator's share.
 - The token gets an **ENS name** such as `luna.vowfi.eth`. Its `vow.*` records can only be written by the vault, so any agent can read the plan from the name.
 
@@ -21,10 +21,19 @@ Creators get steady, announced income and cannot be called a rug for following t
 - The creator picks a plan at launch. It must be at least as strict as the factory's safe limits, and the plan is part of the creator's signature, so a launch bot cannot swap it.
 - Tightening is instant. Loosening waits (30 days in production) and never goes past the safe limit.
 - Each sale fixes a public payout address. Only ETH is paid out, never tokens.
+- It is an open market, so anyone may buy. The creator's own wallet may buy at most 5% of its auction (a Uniswap CCA validation hook enforced by the factory), and every token page lists all holders with labels and percentages, so concentration is visible to everyone.
 - Anyone can sell a due slice and earn a tip (a share of the ETH plus their gas at the base fee, capped at 5%), so keeper agents compete to run the plan.
 - An emergency lane is capped and counts against the next window.
 
 ## How agents take part
+
+Connect any MCP client to the hosted server (read-only, no key):
+
+```
+claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
+```
+
+Tools: `check_token` (verdict pass, caution or fail with reasons, plan, next sale, pool, holders), `list_launches`, `keeper_jobs` and `prepare_launch` (a ready launch transaction or EIP-712 payload for the creator to sign). The same data is plain HTTP at `/api/check/<token>`, `/api/launches`, `/api/keeper` and `POST /api/prepare-launch`. A keeper bot ships as `web/scripts/keeper.mjs`.
 
 - **Trader agents** read `factory.vaultOf(token)`, `vault.plan()`, `vault.current()` or the ENS text records before buying.
 - **Keeper agents** call `vault.executeSlice()` when a window is open and earn the tip.
@@ -35,7 +44,8 @@ Creators get steady, announced income and cannot be called a rug for following t
 - Runs on **Ethereum Sepolia** with test ETH only. Not audited. Not for real money.
 - The live deployment uses a **demo clock**: 48 hours of notice is 2 minutes and 30 days is 10 minutes, so a demo fits in minutes. The site says so on every page.
 - Vowfi can only check wallets it knows about (the creator wallet and payout addresses). Nobody can prove a creator has no other wallets.
-- Planned, not built: moving creator earnings to a private Fairblock balance after a sale; a hosted check endpoint and MCP tool for agents.
+- Planned, not built: moving creator earnings to a private Fairblock balance after a sale.
+- Nobody can stop a creator from buying with unrelated wallets in an open market; Vowfi caps the known wallet and shows every holder instead.
 
 ## Tested with agents
 

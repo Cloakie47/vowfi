@@ -1,0 +1,170 @@
+import { type Address, type PublicClient, createPublicClient, formatEther, http } from "viem";
+import { sepolia } from "viem/chains";
+import { DEP, EXPLORER, RPC_URL } from "./config";
+import { duration, sqrtToEthPerToken } from "./format";
+import { loadHolders } from "./holders";
+import { type TokenData, listTokens, loadToken, sellableBeforeFloor } from "./vow";
+
+export const SITE = "https://vowfi-five.vercel.app";
+
+export function serverClient(): PublicClient {
+  return createPublicClient({ chain: sepolia, transport: http(RPC_URL, { batch: true }) }) as PublicClient;
+}
+
+type Level = "pass" | "warn" | "fail" | "info";
+export type Reason = { level: Level; code: string; text: string };
+
+const tok = (v: bigint) => Number(formatEther(v)).toLocaleString("en-US", { maximumFractionDigits: 2 });
+const pctOf = (a: bigint, b: bigint) => (b === 0n ? 0 : Number((a * 1_000_000n) / b) / 10_000);
+
+/// Everything an agent needs before buying or keeping a token, as plain JSON with a verdict and reasons.
+export async function checkToken(c: PublicClient, token: Address) {
+  const d = await loadToken(c, token);
+  if (!d) {
+    return {
+      token,
+      verdict: "fail" as const,
+      summary: "Not launched with Vowfi: no selling plan protects this token.",
+      reasons: [{ level: "fail" as const, code: "not_vowfi", text: "The Vowfi factory has no vault for this token." }],
+    };
+  }
+  const payTo = [...new Set(d.history.announced.map((e) => e.args.payTo as Address))];
+  const h = await loadHolders(c, {
+    token, launchBlock: d.launchBlock, totalSupply: d.totalSupply, vault: d.vault, creator: d.creator,
+    auction: d.auction?.address, payTo,
+  });
+  return buildReport(d, h);
+}
+
+export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolders>>) {
+  const r: Reason[] = [];
+  const now = d.block.timestamp;
+  const w = d.current;
+  const remainingShare = d.allocation - d.totalSold;
+
+  // Hard rules
+  r.push(d.genuine
+    ? { level: "pass", code: "genuine", text: "Vault was deployed by the Vowfi factory for this token." }
+    : { level: "fail", code: "not_genuine", text: "Vault is not the factory's vault for this token." });
+  r.push({ level: "pass", code: "no_withdraw", text: "Vault has no owner, no withdraw and no upgrade function; tokens leave only by plan sales into the pool." });
+  r.push(d.held <= remainingShare
+    ? { level: "pass", code: "vault_share", text: `Vault holds ${tok(d.held)} ${d.symbol}, at most the creator's remaining share; ${tok(d.totalBurned)} unsold tokens were burned.` }
+    : { level: "warn", code: "vault_excess", text: `Vault holds ${tok(d.held - remainingShare)} more than the creator share; anyone can call burnExcess() to burn it.` });
+  const within = d.plan.capBps <= d.limits.capBps && d.plan.notice >= d.limits.notice && d.plan.floorBps <= d.limits.floorBps;
+  r.push(within
+    ? { level: "pass", code: "plan_within_limits", text: `Plan: at most ${d.plan.capBps / 100}% of the creator share every ${duration(d.plan.period)}, announced ${duration(d.plan.notice)} ahead, sold in slices, stops if the price falls ${d.plan.floorBps / 100}%.` }
+    : { level: "fail", code: "plan_too_loose", text: "Plan is looser than the factory's safe limits." });
+  if (d.pendingCapBps > 0) {
+    r.push({ level: "warn", code: "cap_loosening", text: `Creator asked to loosen the cap to ${d.pendingCapBps / 100}% from ${new Date(Number(d.pendingCapAt) * 1000).toISOString()}.` });
+  }
+
+  // Market structure
+  if (!d.poolBound) {
+    const a = d.auction;
+    r.push({ level: "info", code: "auction", text: a && d.block.number <= a.endBlock
+      ? `Uniswap auction running, ${a.endBlock - d.block.number} blocks left; everyone pays the same clearing price.`
+      : a && !a.graduated ? "Auction missed its minimum raise: bidders can take their ETH back." : "Auction ended; the pool is not created yet." });
+  } else {
+    r.push({ level: "pass", code: "liquidity_locked", text: "Uniswap v4 pool liquidity is held forever by the Vowfi lock." });
+  }
+  r.push(d.upfrontBps === 0
+    ? { level: "pass", code: "upfront", text: "Creator took nothing from the raise up front; all of it seeded the pool." }
+    : { level: "info", code: "upfront", text: `Creator may receive up to ${d.upfrontBps / 100}% of the raise up front; the rest goes into the pool.` });
+  if (d.auction) {
+    const bid = d.auction.creatorBidWei;
+    r.push({ level: bid > 0n ? "info" : "pass", code: "creator_auction_bids",
+      text: bid > 0n ? `Creator wallet bid ${formatEther(bid)} ETH in its own auction (capped at ${formatEther(d.auction.creatorBidLimit)} ETH, 5% of the auction).` : "Creator wallet did not bid in its own auction." });
+  }
+  const creatorPct = pctOf(d.creatorHeld, h.circulating);
+  r.push(d.creatorHeld === 0n
+    ? { level: "pass", code: "creator_wallet", text: "Creator wallet holds no tokens outside the vault." }
+    : { level: creatorPct > 5 ? "warn" : "info", code: "creator_wallet", text: `Creator wallet holds ${tok(d.creatorHeld)} ${d.symbol} (${creatorPct}% of circulating) outside the plan.` });
+  if (h.topWalletPctOfCirculating > 20) {
+    r.push({ level: "warn", code: "concentration", text: `Largest wallet holds ${h.topWalletPctOfCirculating}% of circulating supply.` });
+  }
+  r.push({ level: "info", code: "unknown_wallets", text: "Wallets the creator never used here cannot be identified by anyone; check the holder list." });
+
+  // Sales
+  let sale = null;
+  let sellable: bigint | null = null;
+  if (w.end !== 0n && now < w.end) {
+    sellable = d.pool ? sellableBeforeFloor(d.pool.liquidity, d.pool.sqrtP, w.maxSqrtPriceX96) : null;
+    const left = w.amount - w.sold;
+    const status = now < w.start ? `starts in ${duration(w.start - now)}` : `selling now, ends in ${duration(w.end - now)}`;
+    r.push({ level: "info", code: w.emergency ? "emergency_sale" : "sale_window",
+      text: `${w.emergency ? "Emergency sale" : "Planned sale"} of ${tok(left)} ${d.symbol} ${status}${sellable !== null ? `; about ${tok(sellable < left ? sellable : left)} can sell before the price floor at today's depth` : ""}.` });
+    sale = {
+      emergency: w.emergency, amount: w.amount.toString(), sold: w.sold.toString(), start: Number(w.start), end: Number(w.end),
+      payTo: w.payTo, sellableBeforeFloor: sellable?.toString() ?? null,
+    };
+  } else {
+    r.push({ level: "pass", code: "no_sale", text: d.nextNormalAnnounceAt > now
+      ? `No sale announced; the next one cannot start before ${duration(d.nextNormalAnnounceAt - now + BigInt(d.plan.notice))} from now.`
+      : `No sale announced; any sale needs ${duration(d.plan.notice)} notice.` });
+  }
+
+  const fails = r.filter((x) => x.level === "fail").length;
+  const warns = r.filter((x) => x.level === "warn").length;
+  const verdict = fails ? "fail" : warns ? "caution" : "pass";
+  const price = sqrtToEthPerToken(d.sqrtP);
+  return {
+    token: d.token,
+    name: d.name,
+    symbol: d.symbol,
+    ens: d.ensName || null,
+    chain: "ethereum-sepolia",
+    demoClock: DEP?.demoClock ?? false,
+    verdict,
+    summary: verdict === "pass"
+      ? "Creator share is locked in a public selling plan; no warnings."
+      : verdict === "caution" ? `Plan enforced, ${warns} warning(s) to read.` : "Do not rely on this token's plan.",
+    reasons: r,
+    plan: d.plan,
+    creator: {
+      wallet: d.creator, holds: d.creatorHeld.toString(), share: d.allocation.toString(), sold: d.totalSold.toString(),
+      expired: d.totalExpired.toString(), ethReceived: d.totalEthToCreator.toString(), upfrontBps: d.upfrontBps,
+    },
+    sale,
+    pool: d.pool
+      ? {
+          id: d.pool.poolId, liquidity: d.pool.liquidity.toString(), ethPerToken: price ?? null, fee: "0.3%",
+          uniswap: `https://app.uniswap.org/explore/pools/ethereum_sepolia/${d.pool.poolId}`,
+        }
+      : null,
+    supply: { total: d.totalSupply.toString(), burned: h.burned.toString(), circulating: h.circulating.toString() },
+    holders: h.holders.slice(0, 15).map((x) => ({ address: x.address, label: x.label || null, balance: x.balance.toString(), pctOfSupply: x.pct })),
+    links: {
+      page: `${SITE}/t/${d.token}`, token: `${EXPLORER}/token/${d.token}`, vault: `${EXPLORER}/address/${d.vault}`,
+      ens: d.ensName ? `https://sepolia.app.ens.domains/${d.ensName}` : null,
+    },
+    contracts: { factory: DEP!.factory, vault: d.vault, auction: d.auction?.address ?? null, poolManager: DEP!.poolManager },
+    checkedAtBlock: Number(d.block.number),
+  };
+}
+
+/// Sale slices any keeper can sell right now, across all Vowfi tokens.
+export async function dueSlices(c: PublicClient) {
+  const [list, block] = await Promise.all([listTokens(c), c.getBlock()]);
+  const out = [];
+  for (const token of list) {
+    const d = await loadToken(c, token);
+    if (!d || !d.poolBound) continue;
+    const w = d.current;
+    if (w.end === 0n || block.timestamp >= w.end || w.sold >= w.amount) continue;
+    const nextAt = w.lastSlice === 0n ? w.start : w.lastSlice + BigInt(d.plan.sliceGap);
+    out.push({
+      token, symbol: d.symbol, vault: d.vault, dueNow: block.timestamp >= nextAt, nextSliceAt: Number(nextAt),
+      windowEnds: Number(w.end), tipBps: d.plan.tipBps,
+      call: { to: d.vault, function: "executeSlice()", data: "0x58e83045" },
+    });
+  }
+  return { at: Number(block.timestamp), slices: out };
+}
+
+export async function listLaunches(c: PublicClient) {
+  const list = await listTokens(c);
+  return Promise.all(list.map(async (t) => {
+    const d = await loadToken(c, t);
+    return d && { token: t, name: d.name, symbol: d.symbol, ens: d.ensName || null, poolBound: d.poolBound, page: `${SITE}/t/${t}` };
+  }));
+}

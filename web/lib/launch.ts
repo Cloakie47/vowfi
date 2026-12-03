@@ -1,5 +1,5 @@
 import { type Address, type Hex, encodeAbiParameters, encodePacked } from "viem";
-import { DEP, LP_RATE, LP_RESERVE_BPS, POOL_FEE, POOL_TICK_SPACING, PRICE_UNIT } from "./config";
+import { DEP, LP_RESERVE_BPS, POOL_FEE, POOL_TICK_SPACING, PRICE_UNIT } from "./config";
 
 const Q96 = 1n << 96n;
 export const TICK_Q96 = Q96 / PRICE_UNIT;
@@ -63,6 +63,7 @@ export function buildLbpConfig(o: {
   blocks: number;
   floorEthPerToken: number;
   minRaiseWei: bigint;
+  upfrontBps: number; // share of the raise the creator gets at once (0 to 2000); the rest seeds the pool
 }): Hex {
   const dep = DEP!;
   const endBlock = o.startBlock + BigInt(o.blocks);
@@ -80,7 +81,7 @@ export function buildLbpConfig(o: {
         endBlock,
         claimBlock: endBlock,
         tickSpacing: TICK_Q96,
-        validationHook: "0x0000000000000000000000000000000000000000",
+        validationHook: dep.factory, // the factory caps the creator wallet's own bids
         floorPrice: TICK_Q96 * floorSteps,
         requiredCurrencyRaised: o.minRaiseWei,
         auctionStepsData: encodePacked(["uint64"], [step]),
@@ -89,7 +90,7 @@ export function buildLbpConfig(o: {
   );
   const brackets = encodeAbiParameters(
     [{ type: "tuple[]", components: [{ name: "lowerThreshold", type: "uint128" }, { name: "rate", type: "uint24" }] }],
-    [[{ lowerThreshold: 0n, rate: LP_RATE }]],
+    [[{ lowerThreshold: 0n, rate: (10_000 - o.upfrontBps) * 1000 }]],
   );
   const positions = encodeAbiParameters(
     [

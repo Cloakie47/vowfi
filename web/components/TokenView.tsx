@@ -9,6 +9,7 @@ import { vowVaultAbi } from "@/lib/abis";
 import { ccaAbi, lbpStrategyAbi } from "@/lib/abis-extra";
 import { DEP, EXPLORER, PRICE_UNIT } from "@/lib/config";
 import { duration, eth, pct, q96ToEth, short, sqrtToEthPerToken, tokens } from "@/lib/format";
+import { loadHolders } from "@/lib/holders";
 import { type TokenData, bidHints, loadToken, myBids, sellableBeforeFloor, stageOf } from "@/lib/vow";
 import { Avatar, Bar, StageTag } from "./ui";
 import { useTx } from "@/lib/useTx";
@@ -24,7 +25,7 @@ export function TokenPage({ params }: { params: Promise<{ token: string }> }) {
   );
 }
 
-type Tab = "actions" | "plan" | "sales" | "ens";
+type Tab = "actions" | "plan" | "sales" | "ens" | "holders";
 
 export function TokenDetail({ token, onClose }: { token: string; onClose?: () => void }) {
   const c = usePublicClient();
@@ -89,6 +90,7 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
           ["actions", "Actions"],
           ["plan", "Plan"],
           ["sales", `Sales`],
+          ["holders", "Holders"],
           ["ens", "ENS"],
         ] as [Tab, string][]).map(([k, l]) => (
           <button key={k} onClick={() => setTab(k)}
@@ -121,6 +123,7 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
         )}
         {tab === "sales" && <History d={d} />}
         {tab === "ens" && <EnsPanel d={d} />}
+        {tab === "holders" && <HoldersPanel d={d} />}
       </div>
     </div>
   );
@@ -173,6 +176,14 @@ function SafetyCard({ d }: { d: TokenData }) {
         <Check ok={d.held <= d.allocation - d.totalSold}>
           Vault holds only the creator share ({tokens(d.held, 0)} {d.symbol}); {tokens(d.totalBurned, 0)} unsold tokens burned
         </Check>
+        <Check ok={d.upfrontBps === 0 ? true : "info"}>
+          Creator gets {pct(d.upfrontBps)} of the raise up front; {pct(10_000 - d.upfrontBps)} goes into the pool
+        </Check>
+        {d.auction && (
+          <Check ok={d.auction.creatorBidWei === 0n ? true : "info"}>
+            Creator wallet bid {eth(d.auction.creatorBidWei)} in its own auction (limit {eth(d.auction.creatorBidLimit)}, 5% of the auction)
+          </Check>
+        )}
         <Check ok={d.creatorHeld === 0n}>Creator wallet holds {tokens(d.creatorHeld)} {d.symbol} outside the vault</Check>
         <Check ok="info">Wallets the creator never used here cannot be checked by anyone</Check>
       </ul>
@@ -426,6 +437,9 @@ function PoolPanel({ d }: { d: TokenData }) {
             Pool ID <span className="mono break-all text-zinc-700">{d.pool.poolId}</span>
           </div>
           <div className="flex flex-wrap gap-4">
+            <a className="link" href={`https://app.uniswap.org/explore/pools/ethereum_sepolia/${d.pool.poolId}`} target="_blank" rel="noreferrer">
+              Pool on Uniswap
+            </a>
             <a className="link" href={`${EXPLORER}/token/${d.token}`} target="_blank" rel="noreferrer">Token on Etherscan</a>
             <a className="link" href={`${EXPLORER}/address/${DEP!.poolManager}#events`} target="_blank" rel="noreferrer">
               Uniswap v4 PoolManager
@@ -566,6 +580,60 @@ function History({ d }: { d: TokenData }) {
           </a>
         </div>
       ))}
+    </div>
+  );
+}
+
+function HoldersPanel({ d }: { d: TokenData }) {
+  const c = usePublicClient();
+  const q = useQuery({
+    queryKey: ["holders", d.token, d.block.number.toString()],
+    enabled: !!c,
+    queryFn: () => loadHolders(c!, {
+      token: d.token, launchBlock: d.launchBlock, totalSupply: d.totalSupply, vault: d.vault, creator: d.creator,
+      auction: d.auction?.address, payTo: d.history.announced.map((e) => e.args.payTo as Address),
+    }),
+  });
+  if (!q.data) return <p className="text-sm text-zinc-500">{q.error ? String(q.error) : "Reading every transfer since launch..."}</p>;
+  const h = q.data;
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-6 text-sm">
+        <Stat label="Total supply" value={tokens(d.totalSupply, 0)} />
+        <Stat label="Burned" value={tokens(h.burned, 0)} />
+        <Stat label="Circulating" value={tokens(h.circulating, 0)} />
+        <Stat label="Wallets holding" value={h.walletCount} />
+        <Stat label="Largest wallet" value={`${h.topWalletPctOfCirculating}% of circulating`} />
+      </div>
+      <p className="text-xs text-zinc-500">
+        Built from every transfer since launch. It is an open market: anyone can hold any amount. Contracts are labelled;
+        everything else is a wallet.
+      </p>
+      <table className="w-full text-sm">
+        <thead>
+          <tr className="text-left text-xs text-zinc-500">
+            <th className="py-1.5 font-normal">#</th><th className="font-normal">Holder</th>
+            <th className="text-right font-normal">Balance</th><th className="text-right font-normal">% of supply</th>
+          </tr>
+        </thead>
+        <tbody>
+          {h.holders.slice(0, 25).map((x, i) => (
+            <tr key={x.address} className="border-t border-zinc-100">
+              <td className="py-1.5 text-zinc-400">{i + 1}</td>
+              <td>
+                <Addr a={x.address} />
+                {x.label && (
+                  <span className={`ml-2 tag ${x.kind === "creator" ? "bg-amber-50 text-amber-700" : x.kind === "burn" ? "bg-zinc-100 text-zinc-500" : "bg-blue-50 text-blue-700"}`}>
+                    {x.label}
+                  </span>
+                )}
+              </td>
+              <td className="text-right">{tokens(x.balance, 0)}</td>
+              <td className="text-right font-medium">{x.pct}%</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

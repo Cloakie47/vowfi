@@ -57,13 +57,15 @@ contract DemoLaunch is Script {
             endBlock: endBlock,
             claimBlock: endBlock,
             tickSpacing: tick,
-            validationHook: address(0),
+            validationHook: address(factory),
             floorPrice: tick * floorSteps,
             requiredCurrencyRaised: minRaise,
             auctionStepsData: abi.encodePacked(bytes8(uint64((uint64(1e7 / blocks) << 40) | blocks)))
         });
         LiquidityAllocationBracket[] memory brackets = new LiquidityAllocationBracket[](1);
-        brackets[0] = LiquidityAllocationBracket({lowerThreshold: 0, rate: 8_000_000});
+        // UPFRONT_BPS: share of the raise the creator gets at once (0 to 2000); the rest seeds the pool.
+        uint256 upfront = vm.envOr("UPFRONT_BPS", uint256(2000));
+        brackets[0] = LiquidityAllocationBracket({lowerThreshold: 0, rate: uint24((10_000 - upfront) * 1000)});
         MigratorParameters memory mp = MigratorParameters({
             token: token,
             currency: address(0),

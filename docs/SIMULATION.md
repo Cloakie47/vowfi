@@ -39,3 +39,20 @@ Two runs, December 3, 2026.
 
 - Launch gas is high because one transaction deploys the token, the vault, the auction and an ENS name with its own resolver. That is fine on testnet and on L2s; on mainnet it would need a cheaper vault (a clone).
 - Pool depth decides how fast a creator can sell. A creator who wants steady income should raise more in the auction, or accept slower sales.
+
+## Live run on Sepolia (second deployment, December 3)
+
+8 funded test wallets (2 creators, 4 bidders, 2 keepers), full log in `deployments/live-run-v2.txt`:
+
+- **LUNA:** raised 0.68 ETH, an oversubscribed auction that cleared at 2 steps. A partly filled bidder settled through `exitPartiallyFilledBid` with the site's hints and got 0.021 ETH back. 12.8M unsold tokens were burned, and the vault kept exactly the 10M creator share.
+- **BOLT:** raised 0.15 ETH, undersubscribed. 76.5M tokens were burned.
+- **Refused, as they should be:** an announcement over the cap, an announcement by a non-creator, and a slice during the notice period.
+- **Keepers:** the two keepers raced every 30 seconds and the loser was refused each time. Both windows sold in full (500k LUNA, 200k BOLT), and both keepers ended slightly up on gas.
+- **Live gas:** first slice 978k (cold storage and ENS), later slices 345k to 405k. Announcing a sale costs 1.25M, creating the pool 1.6M to 1.7M, and binding the pool 0.69M. Bids cost 1.2M to 1.6M, which is the Uniswap auction contract's own cost.
+
+## Third deployment: what changed after this report
+
+- The factory is now the auction's validation hook. The creator's own wallet may buy at most 5% of its auction; everyone else is free, because it is an open market. Tested in `test_creatorWalletBidIsCapped_othersAreNot`.
+- The creator chooses the up-front share (0 to 20% of the raise), and it is recorded as `factory.upfrontBps(token)`.
+- Holder list on every token page and in `check_token`, with labels for the vault, pool, auction, burn address, creator wallet and payout addresses.
+- A hosted MCP server and HTTP API, plus a keeper bot.

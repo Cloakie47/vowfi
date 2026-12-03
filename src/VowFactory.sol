@@ -20,6 +20,12 @@ import {
     IUERC20Factory
 } from "./interfaces/IUniswapLaunch.sol";
 
+interface IAuctionView {
+    function token() external view returns (address);
+    function floorPrice() external view returns (uint256);
+    function totalSupply() external view returns (uint128);
+}
+
 struct UERC20Metadata {
     string description;
     string website;
@@ -56,6 +62,9 @@ contract VowFactory is EIP712, ReentrancyGuard {
 
     uint16 public constant MAX_CREATOR_BPS = 2000;
     uint24 public constant MIN_LP_RATE = 8_000_000; // at least 80% of the raise goes into pool liquidity
+    /// The creator's own wallet may buy at most this share of the auction supply (it is an open market;
+    /// other wallets cannot be told apart, so the holder list shows everyone instead).
+    uint16 public constant CREATOR_BID_BPS = 500;
 
     ILiquidityLauncher public immutable launcher;
     IUERC20Factory public immutable tokenFactory;
@@ -73,6 +82,10 @@ contract VowFactory is EIP712, ReentrancyGuard {
     mapping(address vault => address token) public tokenOf;
     mapping(address creator => uint256) public nonces;
     mapping(address token => uint256) public launchBlock; // lets apps find the auction in that block's logs
+    /// Most of the raise the creator can receive up front (10000 - lowest LP rate), in bps of the raise.
+    mapping(address token => uint16) public upfrontBps;
+    /// ETH the creator's wallet has bid, per auction (keyed by the calling auction).
+    mapping(address auction => uint256) public creatorBidWei;
     address[] public allTokens;
 
     event Launched(
@@ -84,6 +97,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
     error Expired();
     error BadConfig(string field);
     error PlanTooLoose(string field);
+    error CreatorBidCap(uint256 bidWei, uint256 maxWei);
 
     constructor(
         ILiquidityLauncher _launcher,
@@ -252,6 +266,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         launcher.multicall(calls);
 
         if (IERC20(token).balanceOf(vault) != allocation) revert BadConfig("allocation");
+        upfrontBps[token] = _upfrontBps(mp);
 
         vaultOf[token] = vault;
         tokenOf[vault] = token;
@@ -288,13 +303,47 @@ contract VowFactory is EIP712, ReentrancyGuard {
         }
         LiquidityAllocationBracket[] memory brackets =
             abi.decode(mp.lpAllocationSchedule, (LiquidityAllocationBracket[]));
+        if (brackets.length == 0) revert BadConfig("lp schedule");
         for (uint256 i; i < brackets.length; i++) {
-            if (brackets[i].rate < MIN_LP_RATE) revert BadConfig("lp rate");
+            if (brackets[i].rate < MIN_LP_RATE || brackets[i].rate > 10_000_000) revert BadConfig("lp rate");
         }
 
         AuctionParameters memory ap = abi.decode(initParams, (AuctionParameters));
         if (ap.currency != address(0)) revert BadConfig("auction currency");
         if (ap.tokensRecipient != vault) revert BadConfig("tokensRecipient");
-        if (ap.validationHook != address(0)) revert BadConfig("validationHook");
+        if (ap.validationHook != address(this)) revert BadConfig("validationHook");
+    }
+
+    function _upfrontBps(MigratorParameters memory mp) internal pure returns (uint16) {
+        LiquidityAllocationBracket[] memory brackets =
+            abi.decode(mp.lpAllocationSchedule, (LiquidityAllocationBracket[]));
+        uint24 lowest = 10_000_000;
+        for (uint256 i; i < brackets.length; i++) {
+            if (brackets[i].rate < lowest) lowest = brackets[i].rate;
+        }
+        return uint16(10_000 - uint256(lowest) / 1000);
+    }
+
+    // ---------------------------------------------------------------- auction bid check
+
+    /// @notice Most ETH the creator's wallet may bid in an auction: enough for CREATOR_BID_BPS of the
+    ///         auction supply even if everything cleared at the floor price.
+    function creatorBidLimit(address auction) public view returns (uint256) {
+        IAuctionView a = IAuctionView(auction);
+        return (uint256(a.totalSupply()) * CREATOR_BID_BPS / 10_000) * a.floorPrice() >> 96;
+    }
+
+    /// @notice Uniswap CCA validation hook: called by the auction on every bid. Caps the creator's own
+    ///         wallet (as bidder or as token recipient). Usage is keyed by the calling auction, so a fake
+    ///         caller can only change its own counter.
+    function validate(uint256, uint128 amount, address owner, address sender, bytes calldata) external {
+        address vault = vaultOf[IAuctionView(msg.sender).token()];
+        if (vault == address(0)) return;
+        address creator = VowVault(payable(vault)).creator();
+        if (owner != creator && sender != creator) return;
+        uint256 used = creatorBidWei[msg.sender] + amount;
+        uint256 max = creatorBidLimit(msg.sender);
+        if (used > max) revert CreatorBidCap(used, max);
+        creatorBidWei[msg.sender] = used;
     }
 }

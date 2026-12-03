@@ -175,7 +175,7 @@ contract VowForkTest is Test {
             endBlock: endBlock,
             claimBlock: endBlock,
             tickSpacing: tickSpacingQ96,
-            validationHook: address(0),
+            validationHook: address(factory),
             floorPrice: floorPrice,
             requiredCurrencyRaised: 0.1 ether,
             auctionStepsData: steps
@@ -328,6 +328,38 @@ contract VowForkTest is Test {
     /// the allocation. Return that extra for the balance check.
     function _leftoverTokens(address token, VowVault vault, uint256 sold) internal view returns (uint256) {
         return IERC20(token).balanceOf(address(vault)) + sold - SUPPLY / 10;
+    }
+
+    function test_creatorWalletBidIsCapped_othersAreNot() public {
+        (address token,, address auction,) = _launch();
+        assertEq(factory.upfrontBps(token), 2000, "creator may get 20% of the raise up front");
+        vm.roll(block.number + 2);
+        uint256 limit = factory.creatorBidLimit(auction);
+        // 5% of the 500M auction tokens at the 1e-6 floor = 25 ETH
+        assertEq(limit, 25 ether - 1, "limit");
+        uint256 tickQ96 = (uint256(1) << 96) / 1e8;
+        vm.deal(creator, 100 ether);
+        vm.startPrank(creator);
+        ICCA(auction).submitBid{value: 20 ether}(tickQ96 * 200, 20 ether, creator, "");
+        vm.expectRevert();
+        ICCA(auction).submitBid{value: 10 ether}(tickQ96 * 200, 10 ether, creator, "");
+        // Sending the tokens to another wallet still counts against the creator.
+        vm.expectRevert();
+        ICCA(auction).submitBid{value: 10 ether}(tickQ96 * 200, 10 ether, bidder, "");
+        vm.stopPrank();
+        assertEq(factory.creatorBidWei(auction), 20 ether);
+        // Anyone else is free: it is an open market.
+        vm.deal(bidder, 100 ether);
+        vm.prank(bidder);
+        ICCA(auction).submitBid{value: 50 ether}(tickQ96 * 200, 50 ether, bidder, "");
+    }
+
+    function test_validateFromFakeAuctionOnlyTouchesItsOwnCounter() public {
+        (address token,, address auction,) = _launch();
+        FakeAuction fake = new FakeAuction(token);
+        vm.expectRevert();
+        fake.hit(factory, creator, 1000 ether);
+        assertEq(factory.creatorBidWei(auction), 0);
     }
 
     function test_vaultHasNoWithdrawPath() public {
@@ -583,6 +615,26 @@ contract VowForkTest is Test {
         assertEq(creator.balance, creatorBefore, "main wallet untouched");
         // Only ETH leaves to the payout address; the vault's tokens only ever go into the pool.
         assertEq(IERC20(token).balanceOf(fresh), 0);
+    }
+}
+
+contract FakeAuction {
+    address public token;
+
+    constructor(address t) {
+        token = t;
+    }
+
+    function floorPrice() external pure returns (uint256) {
+        return 1 << 96;
+    }
+
+    function totalSupply() external pure returns (uint128) {
+        return 1000 ether;
+    }
+
+    function hit(VowFactory f, address who, uint128 amt) external {
+        f.validate(0, amt, who, who, "");
     }
 }
 

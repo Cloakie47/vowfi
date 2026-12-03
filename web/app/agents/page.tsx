@@ -13,6 +13,28 @@ export default function AgentsPage() {
         normal Ethereum client. Factory on Sepolia: <span className="mono">{DEP?.factory ?? "not deployed yet"}</span>
       </p>
 
+      <section className="card space-y-3 border-blue-200">
+        <h2 className="font-medium">Connect over MCP (easiest)</h2>
+        <p className="text-sm text-zinc-500">
+          A hosted MCP server, read-only, no key. Tools: <span className="mono">check_token</span>,{" "}
+          <span className="mono">list_launches</span>, <span className="mono">keeper_jobs</span>,{" "}
+          <span className="mono">prepare_launch</span>. It never holds keys or sends transactions.
+        </p>
+        {code(`
+https://vowfi-five.vercel.app/api/mcp
+
+# Claude Code
+claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
+`)}
+        <p className="text-sm text-zinc-500">Or plain HTTP:</p>
+        {code(`
+GET  /api/check/<token>      verdict (pass, caution, fail), reasons, plan, next sale, pool, holders
+GET  /api/launches           every Vowfi token
+GET  /api/keeper             open sale windows and due slices
+POST /api/prepare-launch     {creator, name, symbol, ...} -> launch tx and EIP-712 payload
+`)}
+      </section>
+
       <section className="card space-y-3">
         <h2 className="font-medium">1. Trader agents: check before you buy</h2>
         <p className="text-sm text-zinc-500">
@@ -31,7 +53,9 @@ ENS text luna.vowfi.eth "vow.plan" / "vow.next" / "vow.record"  (written only by
         <h2 className="font-medium">2. Keeper agents: sell slices, earn tips</h2>
         <p className="text-sm text-zinc-500">
           When a sale window is open, anyone can call <span className="mono">executeSlice()</span>. The vault picks the
-          amount and the worst price; the caller earns the keeper tip. Keepers race, the first one wins.
+          amount and the worst price; the caller earns the tip (the plan&apos;s share of the ETH plus gas at the base fee,
+          at most 5%). Keepers race, the first one wins. A ready keeper bot ships in the repo:{" "}
+          <span className="mono">web/scripts/keeper.mjs</span>.
         </p>
         {code(`
 if (now >= current.start && now < current.end) vault.executeSlice()
@@ -50,9 +74,6 @@ creator signs digest  ->  bot calls factory.launch(params, signature)
 `)}
       </section>
 
-      <p className="text-xs text-zinc-500">
-        Planned next: a hosted check endpoint and MCP tool that return the same facts with block numbers as evidence.
-      </p>
     </div>
   );
 }

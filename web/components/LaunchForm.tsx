@@ -59,6 +59,7 @@ export function LaunchForm() {
   const [blocks, setBlocks] = useState(100);
   const [floor, setFloor] = useState("0.00000001");
   const [minRaise, setMinRaise] = useState("0.01");
+  const [upfront, setUpfront] = useState(10);
   const [plan, setPlan] = useState<Plan | null>(null);
 
   useEffect(() => {
@@ -100,6 +101,7 @@ export function LaunchForm() {
     const lbpConfig = buildLbpConfig({
       token, vault, supply: totalSupply, startBlock, blocks,
       floorEthPerToken: Number(floor), minRaiseWei: parseEther(minRaise || "0"),
+      upfrontBps: upfront * 100,
     });
     const ok = await tx.send("Launch", {
       address: DEP!.factory, abi: vowFactoryAbi, functionName: "launch",
@@ -153,6 +155,9 @@ export function LaunchForm() {
         </Field>
         <Field label="Floor price (ETH per token)"><input className="input" value={floor} onChange={(e) => setFloor(e.target.value)} /></Field>
         <Field label="Minimum raise (ETH)"><input className="input" value={minRaise} onChange={(e) => setMinRaise(e.target.value)} /></Field>
+        <Field label={`Creator gets ${upfront}% of the raise at once, ${100 - upfront}% seeds the pool`}>
+          <input type="range" min={0} max={20} value={upfront} onChange={(e) => setUpfront(Number(e.target.value))} className="w-full accent-blue-600" />
+        </Field>
         <p className="text-xs text-zinc-500 md:col-span-3">
           {(() => {
             const forSale = (Number(supply) * (60 - creatorPct)) / 100;
@@ -165,8 +170,9 @@ export function LaunchForm() {
               </>
             );
           })()}
-          80% of the raise goes into a Uniswap v4 pool whose liquidity is locked forever. If the minimum is not met,
-          bidders get their ETH back.
+          {100 - upfront}% of the raise goes into a Uniswap v4 pool whose liquidity is locked forever; less up front
+          means a deeper pool, so plan sales sell more per window. Your own wallet may buy at most 5% of the auction.
+          If the minimum is not met, bidders get their ETH back.
         </p>
       </div>
 

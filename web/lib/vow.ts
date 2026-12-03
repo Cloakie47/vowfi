@@ -170,10 +170,11 @@ export async function loadAll(c: PublicClient) {
 
 export async function loadToken(c: PublicClient, token: Address) {
   const f = DEP!.factory;
-  const [vault, launchBlock, limits] = await Promise.all([
+  const [vault, launchBlock, limits, upfrontBps] = await Promise.all([
     c.readContract({ address: f, abi: vowFactoryAbi, functionName: "vaultOf", args: [token] }),
     c.readContract({ address: f, abi: vowFactoryAbi, functionName: "launchBlock", args: [token] }),
     c.readContract({ address: f, abi: vowFactoryAbi, functionName: "planLimits" }),
+    c.readContract({ address: f, abi: vowFactoryAbi, functionName: "upfrontBps", args: [token] }),
   ]);
   if (vault === zeroAddress) return null;
   const v = { address: vault, abi: vowVaultAbi } as const;
@@ -225,7 +226,14 @@ export async function loadToken(c: PublicClient, token: Address) {
       c.readContract({ ...a, functionName: "totalSupply" }),
       c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [auctionAddr] }),
     ]);
-    auction = { address: auctionAddr, startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply, held: unsold };
+    const [creatorBidWei, creatorBidLimit] = await Promise.all([
+      c.readContract({ address: f, abi: vowFactoryAbi, functionName: "creatorBidWei", args: [auctionAddr] }),
+      c.readContract({ address: f, abi: vowFactoryAbi, functionName: "creatorBidLimit", args: [auctionAddr] }),
+    ]);
+    auction = {
+      address: auctionAddr, startBlock, endBlock, floorPrice, tickSpacing, clearingPrice, raised, graduated, supply,
+      held: unsold, creatorBidWei, creatorBidLimit,
+    };
   }
 
   const pool = poolBound ? await poolState(c, vault) : undefined;
@@ -243,7 +251,7 @@ export async function loadToken(c: PublicClient, token: Address) {
   const ens = label ? await ensText(c, label, ensNameRaw, ["vow.plan", "vow.next", "vow.record", "vow.vault"]) : null;
 
   return {
-    token, vault, launchBlock, limits, block: { number: block.number, timestamp: block.timestamp },
+    token, vault, launchBlock, limits, upfrontBps, block: { number: block.number, timestamp: block.timestamp },
     name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
     totalSold, totalExpired, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
     nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine,
