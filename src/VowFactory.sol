@@ -72,6 +72,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
     address public immutable lbpStrategy;
     IPoolManager public immutable poolManager;
     address public immutable liquidityLock;
+    address public immutable positionManager; // Uniswap v4 PositionManager; vaults check the locked LP NFT here
     VowEns public immutable ens; // may be zero
 
     /// @dev The loosest plan a creator may choose. Each field of a creator's plan must be at least
@@ -106,6 +107,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         address _lbpStrategy,
         IPoolManager _poolManager,
         address _liquidityLock,
+        address _positionManager,
         VowEns _ens,
         VowVault.Plan memory plan_
     ) EIP712("Vowfi", "1") {
@@ -115,6 +117,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         lbpStrategy = _lbpStrategy;
         poolManager = _poolManager;
         liquidityLock = _liquidityLock;
+        positionManager = _positionManager;
         ens = _ens;
         _limits = plan_;
     }

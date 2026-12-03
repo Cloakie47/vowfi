@@ -19,6 +19,7 @@ contract Deploy is Script {
     address constant TOKEN_SPLITTER = 0x8B7DCeb5639DB986FCf86606C74e6300C40FE3cd;
     address constant LBP_STRATEGY = 0x95434E898Af471945Cab33D5064d2aC1A6Ba2000;
     address constant POOL_MANAGER = 0xE03A1074c86CFeDd5C142C4F04F1a1536e203543;
+    address constant POSITION_MANAGER = 0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4;
     address constant VERIFIABLE_FACTORY = 0xDa70306C98E97eCe36F997a21368e53298572991;
     address constant USER_REGISTRY_IMPL = 0x9BD8a88719068D09ecee662f36C0E3856708366a;
     address constant RESOLVER_IMPL = 0x115eb53F0c60696633855F90b138178Fb40b2b2C;
@@ -56,6 +57,7 @@ contract Deploy is Script {
             LBP_STRATEGY,
             IPoolManager(POOL_MANAGER),
             address(lock),
+            POSITION_MANAGER,
             ens,
             limits(demo)
         );
@@ -72,6 +74,7 @@ contract Deploy is Script {
         vm.serializeAddress(o, "liquidityLock", address(lock));
         vm.serializeAddress(o, "launcher", LAUNCHER);
         vm.serializeAddress(o, "lbpStrategy", LBP_STRATEGY);
+        vm.serializeAddress(o, "positionManager", POSITION_MANAGER);
         string memory json = vm.serializeAddress(o, "poolManager", POOL_MANAGER);
         string memory file = vm.envOr("DEPLOYMENTS_FILE", string("deployments/sepolia.json"));
         vm.writeJson(json, file);

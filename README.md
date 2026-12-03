@@ -17,7 +17,8 @@ Creators get steady, announced income and cannot be called a rug for following t
 
 ## Rules the contracts enforce
 
-- The vault has no owner, no withdraw and no upgrade function. Tokens leave only by plan sales into the pool.
+- The vault has no owner, no withdraw and no upgrade function. Tokens leave only by plan sales into the pool, and only into the pool whose LP NFT the lock holds.
+- Unsold tokens in a sale window expire; they never roll into a bigger later sale.
 - The creator picks a plan at launch. It must be at least as strict as the factory's safe limits, and the plan is part of the creator's signature, so a launch bot cannot swap it.
 - Tightening is instant. Loosening waits (30 days in production) and never goes past the safe limit.
 - Each sale fixes a public payout address. Only ETH is paid out, never tokens.
@@ -49,7 +50,7 @@ Tools: `check_token` (verdict pass, caution or fail with reasons, plan, next sal
 
 ## Tested with agents
 
-`test/VowAgents.t.sol` simulates creator, bidder, trader and keeper agents against the real Uniswap and ENS contracts on a Sepolia fork. `web/scripts/agents-live.mjs` runs the same roles with funded test wallets on Sepolia. What we measured and what we changed because of it is in [docs/SIMULATION.md](docs/SIMULATION.md).
+`test/VowAgents.t.sol` simulates creator, bidder, trader and keeper agents against the real Uniswap and ENS contracts on a Sepolia fork. `web/scripts/agents-live.mjs` runs the same roles with funded test wallets on Sepolia. `test/VowCreatorAttacks.t.sol` tries 14 things a bad creator might do (sell early, dump a window, abuse the emergency lane, pull liquidity, crash or pump the price, bind the vault to a pool they control, sell leftovers later). What we measured and what we changed because of it is in [docs/SIMULATION.md](docs/SIMULATION.md).
 
 ## How to check it on Uniswap
 

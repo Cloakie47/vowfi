@@ -2,13 +2,14 @@
   "sepolia": {
     "chainId": 11155111,
     "demoClock": true,
-    "deployBlock": 12263650,
-    "ens": "0xDF52F411C795f817BAEe153a019a34656dDB3e2f",
-    "ensRegistry": "0xbF0d50f75C9Bb061dd1f2c3EF825F5CFfB8Da77F",
-    "factory": "0x921eF02A7705782D3fA9FecC1d407dA2D224994e",
+    "deployBlock": 12263707,
+    "ens": "0x6747c876A19a82652C0021dC187Bd1f1d5E76E44",
+    "ensRegistry": "0x1Be72E71A430EddC60DF67fF076a6C15E161F69f",
+    "factory": "0x8B47D05C58fd6feB66Ff5dfFaaD1552af8794062",
     "launcher": "0x0000FffFBE8efE702c8703aE3477FF5dE3d319C0",
     "lbpStrategy": "0x95434E898Af471945Cab33D5064d2aC1A6Ba2000",
-    "liquidityLock": "0xa10269ee955E9Ad53484E94f646e160fE97C6636",
-    "poolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543"
+    "liquidityLock": "0x356867dE4b7451A52DDe572A064FFc9Eb9A68a06",
+    "poolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543",
+    "positionManager": "0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4"
   }
 }

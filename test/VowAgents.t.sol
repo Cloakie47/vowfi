@@ -257,7 +257,7 @@ contract VowAgentsTest is VowForkTest {
         ILBPStrategy(LBP_STRATEGY).migrate(l.auction);
         console2.log("  gas migrate", g - gasleft());
         g = gasleft();
-        l.vault.bindPool();
+        _bind(l.vault);
         console2.log("  gas bindPool", g - gasleft());
         console2.log("  burned at bind (unsold + leftover)", l.vault.totalBurned() / 1e18);
         uint256 vaultTokens = IERC20(l.token).balanceOf(address(l.vault));
@@ -385,7 +385,7 @@ contract VowAgentsTest is VowForkTest {
         _migrate(b);
         (bool ok,) = LBP_STRATEGY.call(abi.encodeCall(ILBPStrategy.migrate, (c.auction)));
         console2.log("  failed auction migrate succeeded?", ok);
-        (ok,) = address(c.vault).call(abi.encodeCall(VowVault.bindPool, ()));
+        (ok,) = address(c.vault).call(abi.encodeCall(VowVault.bindPool, (uint256(1))));
         console2.log("  failed auction bindPool succeeded?", ok);
         _sweep(c);
         console2.log("  failed auction burned", c.vault.totalBurned() / 1e18);

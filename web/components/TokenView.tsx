@@ -10,7 +10,7 @@ import { ccaAbi, lbpStrategyAbi } from "@/lib/abis-extra";
 import { DEP, EXPLORER, PRICE_UNIT } from "@/lib/config";
 import { duration, eth, pct, q96ToEth, short, sqrtToEthPerToken, tokens } from "@/lib/format";
 import { loadHolders } from "@/lib/holders";
-import { type TokenData, bidHints, loadToken, myBids, sellableBeforeFloor, stageOf } from "@/lib/vow";
+import { type TokenData, bidHints, findLockedPosition, loadToken, myBids, sellableBeforeFloor, stageOf } from "@/lib/vow";
 import { Avatar, Bar, StageTag } from "./ui";
 import { useTx } from "@/lib/useTx";
 import { TxStatus } from "./TxStatus";
@@ -324,11 +324,19 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
     });
   }
 
+  /// Creates the pool (if nobody has yet), then connects the vault to the pool whose LP NFT the lock holds.
   async function createPool() {
-    const ok = await tx.send("Create pool", {
-      address: DEP!.lbpStrategy, abi: lbpStrategyAbi, functionName: "migrate", args: [a.address],
-    });
-    if (ok) await tx.send("Connect vault to pool", { address: d.vault, abi: vowVaultAbi, functionName: "bindPool" });
+    let id = await findLockedPosition(c!, d.token, a.endBlock);
+    if (id === undefined) {
+      const ok = await tx.send("Create pool", {
+        address: DEP!.lbpStrategy, abi: lbpStrategyAbi, functionName: "migrate", args: [a.address],
+      });
+      if (!ok) return;
+      id = await findLockedPosition(c!, d.token, a.endBlock);
+    }
+    if (id !== undefined) {
+      await tx.send("Connect vault to pool", { address: d.vault, abi: vowVaultAbi, functionName: "bindPool", args: [id] });
+    }
   }
 
   return (

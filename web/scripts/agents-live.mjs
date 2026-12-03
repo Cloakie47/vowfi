@@ -181,7 +181,11 @@ for (const [t, label] of [[A, "LUNA"], [B, "BOLT"]]) {
   await settleAll(t, label);
   const m = await send("KEEPER_1", { address: dep.lbpStrategy, abi: parseAbi(["function migrate(address)"]), functionName: "migrate", args: [t.auction] });
   note(`  ${label} pool created by keeper: ${m.ok ? "ok gas " + m.gas + " tx " + m.hash : "FAILED " + m.err}`);
-  const bnd = await send("KEEPER_1", { address: t.vault, abi: vowVaultAbi, functionName: "bindPool" });
+  const pmAbi = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 indexed id)"]);
+  const minted = await pc.getContractEvents({ address: dep.positionManager, abi: pmAbi, eventName: "Transfer", args: { from: zeroAddress, to: dep.liquidityLock }, fromBlock: t.endBlock });
+  const lpId = minted.at(-1)?.args.id;
+  note(`  ${label} locked LP position NFT #${lpId}`);
+  const bnd = await send("KEEPER_1", { address: t.vault, abi: vowVaultAbi, functionName: "bindPool", args: [lpId] });
   note(`  ${label} vault bound to pool: ${bnd.ok ? "ok gas " + bnd.gas : "FAILED " + bnd.err}`);
   const sw = await send("KEEPER_2", { address: t.vault, abi: vowVaultAbi, functionName: "sweepAuction", args: [t.auction] });
   note(`  ${label} unsold auction tokens swept: ${sw.ok ? "ok" : "FAILED " + sw.err}`);

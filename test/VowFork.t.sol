@@ -78,6 +78,7 @@ contract VowForkTest is Test {
     address constant TOKEN_SPLITTER = 0x8B7DCeb5639DB986FCf86606C74e6300C40FE3cd;
     address constant LBP_STRATEGY = 0x95434E898Af471945Cab33D5064d2aC1A6Ba2000;
     address constant POOL_MANAGER = 0xE03A1074c86CFeDd5C142C4F04F1a1536e203543;
+    address constant POSITION_MANAGER = 0x429ba70129df741B2Ca2a85BC3A2a3328e5c09b4;
 
     address constant ETH_REGISTRAR = 0xf633e7FC17e2bbE0D0965D18ec1821dcB754a3d3;
     address constant VERIFIABLE_FACTORY = 0xDa70306C98E97eCe36F997a21368e53298572991;
@@ -112,6 +113,7 @@ contract VowForkTest is Test {
             LBP_STRATEGY,
             IPoolManager(POOL_MANAGER),
             address(lock),
+            POSITION_MANAGER,
             ens,
             _plan()
         );
@@ -253,6 +255,11 @@ contract VowForkTest is Test {
         ILBPStrategy(LBP_STRATEGY).migrate(auction);
     }
 
+    /// The LP NFT the migration just minted to the lock (the newest position).
+    function _bind(VowVault vault) internal {
+        vault.bindPool(IPosM(POSITION_MANAGER).nextTokenId() - 1);
+    }
+
     // ------------------------------------------------------------------ tests
 
     function test_launch_mintsAllocationIntoVault() public {
@@ -267,7 +274,7 @@ contract VowForkTest is Test {
         (address token, VowVault vault, address auction, uint64 endBlock) = _launch();
         _runAuctionAndMigrate(auction, endBlock);
 
-        vault.bindPool();
+        _bind(vault);
         assertTrue(vault.poolBound());
 
         // Creator's capped share of the raise arrived in the vault; anyone can forward it.
@@ -377,7 +384,7 @@ contract VowForkTest is Test {
     function test_emergency_isCappedAndCountsAgainstNextWindow() public {
         (, VowVault vault, address auction, uint64 endBlock) = _launch();
         _runAuctionAndMigrate(auction, endBlock);
-        vault.bindPool();
+        _bind(vault);
 
         uint256 eCap = vault.emergencyAllowance();
         vm.prank(creator);
@@ -564,7 +571,7 @@ contract VowForkTest is Test {
         assertEq(_text(address(res), nm, node, "vow.next"), "none");
 
         _runAuctionAndMigrate(auction, endBlock);
-        vault.bindPool();
+        _bind(vault);
         uint256 cap = vault.normalAllowance();
         vm.prank(creator);
         vault.announceSale(cap, address(0));
@@ -592,7 +599,7 @@ contract VowForkTest is Test {
     function test_payTo_freshAddressPerSale_onlyEthPaidOut() public {
         (address token, VowVault vault, address auction, uint64 endBlock) = _launch();
         _runAuctionAndMigrate(auction, endBlock);
-        vault.bindPool();
+        _bind(vault);
         address fresh = makeAddr("fresh-payout-1");
         uint256 cap = vault.normalAllowance();
 
@@ -636,6 +643,10 @@ contract FakeAuction {
     function hit(VowFactory f, address who, uint128 amt) external {
         f.validate(0, amt, who, who, "");
     }
+}
+
+interface IPosM {
+    function nextTokenId() external view returns (uint256);
 }
 
 interface IResolverWrite {

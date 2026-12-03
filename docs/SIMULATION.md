@@ -56,3 +56,29 @@ Two runs, December 3, 2026.
 - The creator chooses the up-front share (0 to 20% of the raise), and it is recorded as `factory.upfrontBps(token)`.
 - Holder list on every token page and in `check_token`, with labels for the vault, pool, auction, burn address, creator wallet and payout addresses.
 - A hosted MCP server and HTTP API, plus a keeper bot.
+
+## Creator abuse scenarios (`test/VowCreatorAttacks.t.sol`)
+
+What a creator, or their hidden wallets, might try. Run with `forge test --mc VowCreatorAttacksTest -vv`. All 14 pass on a Sepolia fork against the real Uniswap contracts.
+
+| # | The creator tries to | Result |
+|---|---|---|
+| 1 | Sell during the auction, before a pool exists | Blocked (`PoolNotBound`) |
+| 2 | Sell as soon as the sale is announced | Blocked until the notice ends (48 hours real, 2 minutes demo) |
+| 3 | Dump the whole window at once | Limited: one slice per gap, each at most 25% of the window and 2% price impact |
+| 4 | Announce a second sale in the same period, or one over the cap | Blocked |
+| 5 | Use the emergency lane over and over | Limited: emergency sales count against the next window, so the total per period never exceeds the cap |
+| 6 | Loosen the cap right away, or above the safe limit | Blocked: public request and a full delay (30 days real) |
+| 7 | Redirect the payout mid-window, or pay out to the vault or the token | Blocked: payout is fixed at announcement; only ETH is paid out |
+| 8 | Pull the locked liquidity | Blocked: the lock has no withdraw or transfer function |
+| 9 | Crash the price from a hidden wallet, then keep selling | Blocked: no slices once the price is 10% below the announcement price |
+| 10 | Pump the price before a slice to sell more | Limited: slice size does not depend on price |
+| 11 | **Create its own pool for the token first, so the vault binds to it, then pull that liquidity** | **Was possible; now blocked.** The vault now binds only to the pool of the LP NFT held by the lock (`bindPool(lpTokenId)`). Found by this test and fixed in the fourth deployment |
+| 12 | Buy a large share of its own auction | Limited: its own wallet may buy at most 5% of the auction; other wallets are visible in the holder list |
+| 13 | Sell faster over many periods | Limited: at most 5% of the share per period |
+| 14 | Sell the unsold part of a window later | Blocked: unsold tokens expire and do not roll over; the next window is the normal cap |
+
+### If a sale or an auction does not sell out
+
+- **Sale window:** the unsold part expires when the window closes. It stays in the vault and is recorded in `totalExpired`. The next window can only open after the period, needs fresh notice, and is still capped at the normal amount, never cap plus leftovers.
+- **Auction under its goal:** if the minimum raise is reached, unsold tokens are burned and the pool is seeded with what was raised. If it is not reached, every bidder takes their ETH back with `exitBid`, no pool is made, the creator gets no ETH, and everything except the creator share is burned.

@@ -12,6 +12,7 @@ export type Deployment = {
   launcher: Address;
   lbpStrategy: Address;
   poolManager: Address;
+  positionManager: Address;
 };
 
 const all = deployments as Record<string, Deployment>;

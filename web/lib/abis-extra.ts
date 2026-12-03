@@ -39,3 +39,8 @@ export const resolverAbi = parseAbi([
   "function resolve(bytes name, bytes data) view returns (bytes)",
   "function text(bytes32 node, string key) view returns (string)",
 ]);
+
+export const positionManagerAbi = parseAbi([
+  "event Transfer(address indexed from, address indexed to, uint256 indexed id)",
+  "function getPoolAndPositionInfo(uint256 tokenId) view returns ((address currency0, address currency1, uint24 fee, int24 tickSpacing, address hooks) poolKey, uint256 info)",
+]);

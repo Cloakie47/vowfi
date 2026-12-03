@@ -16,6 +16,17 @@ import {BalanceDelta} from "@uniswap/v4-core/src/types/BalanceDelta.sol";
 import {StateLibrary} from "@uniswap/v4-core/src/libraries/StateLibrary.sol";
 import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 
+interface IFactoryRefs {
+    function liquidityLock() external view returns (address);
+    function positionManager() external view returns (address);
+}
+
+interface IPositionManagerLike {
+    function ownerOf(uint256 id) external view returns (address);
+    function getPoolAndPositionInfo(uint256 id) external view returns (PoolKey memory, uint256);
+    function getPositionLiquidity(uint256 id) external view returns (uint128);
+}
+
 interface ISweepable {
     function sweepUnsoldTokens() external;
 }
@@ -86,6 +97,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     Window public current;
     PoolKey internal _key;
     bool public poolBound;
+    uint256 public lpTokenIdLocked; // the Uniswap v4 position NFT (held by the lock) whose pool the vault sells into
 
     uint64 public lastNormalOpen; // start of the rolling period
     uint256 public emergencyDebt; // emergency sales taken off the next normal window
@@ -219,34 +231,25 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     /// @notice Bind the vault to the pool the launch created. Anyone can call once the pool exists.
     /// @dev The LBP strategy uses the hookless pool unless someone initialized it first, in which
     ///      case it uses itself as the hook. We bind to whichever of the two holds more liquidity.
-    function bindPool() external {
+    /// @notice Connects the vault to the pool whose liquidity is locked. `lpTokenId` is the Uniswap v4
+    ///         position NFT the launch minted to the Vowfi lock (anyone can look it up and call this).
+    ///         A pool someone else created for the same pair cannot be bound: its position is not in the lock.
+    function bindPool(uint256 lpTokenId) external {
         if (poolBound) revert AlreadyBound();
-        PoolKey memory a = _keyFor(address(0));
-        PoolKey memory b = _keyFor(lbpStrategy);
-        uint128 la = _liquidityIfInitialized(a);
-        uint128 lb = lbpStrategy == address(0) ? 0 : _liquidityIfInitialized(b);
-        if (la == 0 && lb == 0) revert NoPool();
-        _key = la >= lb ? a : b;
+        IPositionManagerLike pm = IPositionManagerLike(IFactoryRefs(factory).positionManager());
+        if (pm.ownerOf(lpTokenId) != IFactoryRefs(factory).liquidityLock()) revert NoPool();
+        (PoolKey memory k,) = pm.getPoolAndPositionInfo(lpTokenId);
+        if (
+            Currency.unwrap(k.currency0) != address(0) || Currency.unwrap(k.currency1) != address(token) || k.fee != poolFee
+                || k.tickSpacing != poolTickSpacing || (address(k.hooks) != address(0) && address(k.hooks) != lbpStrategy)
+        ) revert NoPool();
+        if (pm.getPositionLiquidity(lpTokenId) == 0) revert NoPool();
+        _key = k;
+        lpTokenIdLocked = lpTokenId;
         poolBound = true;
         emit PoolBound(_key.toId(), address(_key.hooks));
         _burnExcess();
         publish();
-    }
-
-    function _keyFor(address hook) internal view returns (PoolKey memory) {
-        return PoolKey({
-            currency0: Currency.wrap(address(0)),
-            currency1: Currency.wrap(address(token)),
-            fee: poolFee,
-            tickSpacing: poolTickSpacing,
-            hooks: IHooks(hook)
-        });
-    }
-
-    function _liquidityIfInitialized(PoolKey memory k) internal view returns (uint128) {
-        (uint160 sqrtP,,,) = poolManager.getSlot0(k.toId());
-        if (sqrtP == 0) return 0;
-        return poolManager.getLiquidity(k.toId());
     }
 
     // ---------------------------------------------------------------- announcements

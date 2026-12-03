@@ -9,7 +9,7 @@ import {
 } from "viem";
 import { namehash } from "viem/ens";
 import { vowFactoryAbi, vowVaultAbi, vowEnsAbi } from "./abis";
-import { ccaAbi, erc20Abi, poolManagerAbi, resolverAbi } from "./abis-extra";
+import { ccaAbi, erc20Abi, poolManagerAbi, positionManagerAbi, resolverAbi } from "./abis-extra";
 import { DEP } from "./config";
 import { dnsDecode } from "./format";
 
@@ -84,6 +84,22 @@ export async function poolState(c: PublicClient, vault: Address) {
 export function sellableBeforeFloor(liquidity: bigint, sqrtP: bigint, maxSqrt: bigint) {
   if (maxSqrt <= sqrtP) return 0n;
   return (liquidity * (maxSqrt - sqrtP)) >> 96n;
+}
+
+/// The Uniswap v4 position NFT the launch minted to the Vowfi lock for this token, if the pool exists yet.
+/// The vault only binds to this position's pool, so a pool someone else created cannot be used.
+export async function findLockedPosition(c: PublicClient, token: Address, fromBlock: bigint) {
+  const logs = await c.getContractEvents({
+    address: DEP!.positionManager, abi: positionManagerAbi, eventName: "Transfer",
+    args: { from: zeroAddress, to: DEP!.liquidityLock }, fromBlock,
+  });
+  for (const l of logs.reverse()) {
+    const [key] = await c.readContract({
+      address: DEP!.positionManager, abi: positionManagerAbi, functionName: "getPoolAndPositionInfo", args: [l.args.id!],
+    });
+    if (key.currency1.toLowerCase() === token.toLowerCase()) return l.args.id!;
+  }
+  return undefined;
 }
 
 /// Checkpoint hints for exiting a bid whose max price is at or below the final clearing price.

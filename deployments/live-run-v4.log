@@ -1,0 +1,12 @@
+(node:10448) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Cloakie/Documents/Vowfi/web/lib/abis.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to C:\Users\Cloakie\Documents\Vowfi\web\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+LUNA auction 0xeB63c6FA72f2FdC4D2E4BC9dc87F8a4E1aD3b39F ends 12263772; BOLT auction 0xfE835ccE5f9bCF0D4a4DFadB02F2956906aa12Fd ends 12263775
+== Bidder agents
+  BIDDER_1 bids 0.3 ETH on LUNA at max 3 steps: ok gas 1641519
+  BIDDER_2 bids 0.3 ETH on LUNA at max 2 steps: FAILED undefined
+  BIDDER_1 bids 0.05 ETH on BOLT at max 5 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_3 bids 0.1 ETH on BOLT at max 20 steps: ok gas 1641531
+== Creator agent buys in its own auction (wallet cap 5% of the auction)
+  LUNA creator wallet may bid up to 0.024999999999999999 ETH

@@ -1,0 +1,12 @@
+{
+  "chainId": 11155111,
+  "demoClock": true,
+  "deployBlock": 12263650,
+  "ens": "0xDF52F411C795f817BAEe153a019a34656dDB3e2f",
+  "ensRegistry": "0xbF0d50f75C9Bb061dd1f2c3EF825F5CFfB8Da77F",
+  "factory": "0x921eF02A7705782D3fA9FecC1d407dA2D224994e",
+  "launcher": "0x0000FffFBE8efE702c8703aE3477FF5dE3d319C0",
+  "lbpStrategy": "0x95434E898Af471945Cab33D5064d2aC1A6Ba2000",
+  "liquidityLock": "0xa10269ee955E9Ad53484E94f646e160fE97C6636",
+  "poolManager": "0xE03A1074c86CFeDd5C142C4F04F1a1536e203543"
+}
