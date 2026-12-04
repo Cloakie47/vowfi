@@ -9,7 +9,7 @@ export const TOOLS = [
     name: "recommend",
     title: "Find the right flow for your goal",
     description:
-      "Use first if you are not sure which tool fits. Give your goal in a few words (\"buy a token safely\", \"launch a token for my user\", \"earn with a bot\") or a role. Returns the matching flow (trader, creator or keeper), why Vowfi suits that goal, the tools to call in order, the HTTP equivalents and the limits. Deterministic, no state.",
+      "Use first if you are not sure which tool fits. Give your goal in a few words (\"check a token before buying\", \"launch a token for my user\", \"earn with a bot\") or a role. Returns the matching flow (trader, creator or keeper), why Vowfi suits that goal, the tools to call in order, the HTTP equivalents and the limits. Deterministic, no state.",
     inputSchema: {
       type: "object",
       properties: {
@@ -21,15 +21,15 @@ export const TOOLS = [
   },
   {
     name: "check_token",
-    title: "Check a token's safety",
+    title: "Check a token against Vowfi's rules",
     description:
-      "Use before buying or holding a token, to learn whether its creator can dump on you. Returns a verdict (pass, caution or fail) with plain-language reasons, the selling plan, any announced sale (its even pace per hour and what is due now), the Uniswap v4 pool, burned and circulating supply, and the top holders with labels. A token not launched with Vowfi returns fail, because no plan protects it.",
+      "Use before buying or holding a token, to learn whether its creator can dump on you. Returns a verdict (pass, caution or fail) with plain-language reasons, the selling plan, any announced sale (its even pace per hour and what is due now), the Uniswap v4 pool, burned and circulating supply, and the top holders with labels. A token not launched with Vowfi returns fail, because no plan protects it. It checks rules, not price: a pass is not a prediction of value.",
     inputSchema: { type: "object", properties: { token: TOKEN }, required: ["token"] },
     annotations: READ_ONLY,
   },
   {
     name: "prepare_buy",
-    title: "Prepare a safe buy on Uniswap",
+    title: "Prepare a checked buy on Uniswap",
     description:
       "Use when you have decided to buy: it runs check_token first and refuses if the verdict is fail (unless allowRisky). Then it quotes the token's own Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction (to, data, value) for your wallet to sign, with a minimum output from your slippage. Trades pay 1% (80% to the creator, 20% to Vowfi); selling pays 2% while the creator has a sale announced or running. Nothing is sent for you.",
     inputSchema: {
@@ -39,7 +39,7 @@ export const TOOLS = [
         ethIn: { type: "string", description: "ETH to spend, e.g. \"0.01\"" },
         buyer: { type: "string", description: "Optional buyer wallet, used for the Uniswap Trading API comparison quote" },
         slippagePct: { type: "number", description: "Max slippage in percent, default 2" },
-        allowRisky: { type: "boolean", description: "Prepare the buy even if the safety check fails. Default false" },
+        allowRisky: { type: "boolean", description: "Prepare the buy even if the Vowfi check fails. Default false" },
       },
       required: ["token", "ethIn"],
     },

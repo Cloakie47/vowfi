@@ -28,7 +28,7 @@ const POOL_KEY = {
 
 export type BuyInput = { token: string; ethIn: string; buyer?: string; slippagePct?: number; allowRisky?: boolean };
 
-/// Builds a buy for a buyer agent: runs the Vowfi safety check first, quotes the exact Vowfi pool on
+/// Builds a buy for a buyer agent: runs the Vowfi check first, quotes the exact Vowfi pool on
 /// Uniswap's V4Quoter, and returns a Universal Router transaction for the buyer to sign. Nothing is sent.
 /// With UNISWAP_API_KEY set on the server, a Uniswap Trading API quote is added for comparison.
 export async function prepareBuy(c: PublicClient, i: BuyInput) {
@@ -46,7 +46,7 @@ export async function prepareBuy(c: PublicClient, i: BuyInput) {
   const check = await checkInput(c, resolved.ens ? resolved.ens.name : token);
   const safety = { verdict: check.verdict, summary: check.summary, reasons: check.reasons };
   if (check.verdict === "fail" && !i.allowRisky) {
-    return { ok: false as const, refused: "The safety check failed, so no buy was prepared. Pass allowRisky: true to override.", safety };
+    return { ok: false as const, refused: "The Vowfi check failed, so no buy was prepared. Pass allowRisky: true to override.", safety };
   }
 
   const vault = await c.readContract({ address: DEP.factory, abi: vowFactoryAbi, functionName: "vaultOf", args: [token] });

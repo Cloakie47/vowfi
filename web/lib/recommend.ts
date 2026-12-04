@@ -38,7 +38,7 @@ export function recommend(i: RecommendInput) {
         ? `Your goal fits more than one flow (${candidates.map((r) => r.id).join(", ")}). Pick one, or call recommend again with role set.`
         : goal
         ? "Could not tell which of these fits your goal. Pick the one closest to it, or call recommend again with role set to trader, creator or keeper."
-        : "Say your goal in a few words (for example \"buy a token safely\"), or set role to trader, creator or keeper.",
+        : "Say your goal in a few words (for example \"check a token before buying\"), or set role to trader, creator or keeper.",
       options: (candidates.length > 1 ? candidates : ROLES).map(view),
       limits: LIMITS,
     };

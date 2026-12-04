@@ -42,7 +42,7 @@ Creators get steady, announced income and cannot be called a rug for following t
 - Tightening is instant. Loosening waits (30 days in production) and never goes past the safe limit.
 - Each sale fixes a public payout address. Only ETH is paid out, never tokens.
 - It is an open market, so anyone may buy. The creator's own wallet may buy at most 5% of its auction (a Uniswap CCA validation hook enforced by the factory), and every token page lists all holders with labels and percentages, so concentration is visible to everyone.
-- Buyer agents get a checked buy in one call: `prepare_buy` (MCP) or `/api/prepare-buy` runs the safety check, quotes the exact Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction to sign.
+- Buyer agents get a checked buy in one call: `prepare_buy` (MCP) or `/api/prepare-buy` runs the Vowfi check, quotes the exact Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction to sign.
 - Anyone can sell the due piece and earn a tip (a share of the ETH plus their gas at the base fee, capped at 5%), so keeper agents compete to run the plan.
 
 ## How agents take part
@@ -63,7 +63,9 @@ Or in any client's MCP config file:
 
 `check_token` and `prepare_buy` accept a token address or a name such as `nova.vowfi.eth`. A name is resolved through standard ENS and then proven on chain: the name's address record (the vault) must equal `factory.vaultOf(vow.token)`, or the check fails with `ens_mismatch`.
 
-**Trader agent demo** (`web/scripts/trader-agent.mjs`): starts from names only, finds the verifier through `vowfi.eth`, asks it about each token, re-checks the answer on chain with the factory address it read from ENS, refuses tokens that break its rules (with machine-readable reason codes) and buys the one that passes through Uniswap. Output of a live run: [deployments/trader-agent-run.txt](deployments/trader-agent-run.txt).
+**Trader agent demo** (`web/scripts/trader-agent.mjs`): starts from names only, finds the verifier through `vowfi.eth`, asks it about each token, re-checks the answer on chain with the factory address it read from ENS, then decides and says who decided: Vowfi's rules (a `fail` verdict), its own rules (warnings it chose to avoid, such as `concentration`) or the contract (the buy is simulated before it is sent, and a revert is shown with its error). If everything meets its rules it buys through Uniswap. Vowfi checks rules, not price: a token can pass every check and still lose value. Output of a live run: [deployments/trader-agent-run.txt](deployments/trader-agent-run.txt) (`--json` gives one JSON line per step).
+
+**Rules proof** (`web/scripts/rules-proof.mjs nova.vowfi.eth`, the same five attempts on every token page and at `GET /api/proof/<token>`): the creator tries to sell everything at once, sell without notice, loosen the cap past the limit, pull tokens out of the vault, and a stranger tries to announce a sale. Each attempt is simulated from the creator's own address against the live contracts, and each is rejected with the contract's own error (`OverCap`, `NotInWindow`, `NotLooser`, `InsufficientAllowance`, `NotCreator`). Output: [deployments/rules-proof-run.txt](deployments/rules-proof-run.txt).
 
 Tools: `recommend` (say your goal, get the flow that fits and why), `check_token` (verdict pass, caution or fail with reasons, plan, next sale, pool, holders), `list_launches`, `keeper_jobs` and `prepare_launch` (a ready launch transaction or EIP-712 payload for the creator to sign). The same data is plain HTTP at `/api/recommend?goal=...`, `/api/check/<token>`, `/api/launches`, `/api/keeper` and `POST /api/prepare-launch`. A keeper bot ships as `web/scripts/keeper.mjs`. Agents and LLMs can read the whole guide as plain text at [`/llms.txt`](https://vowfi-five.vercel.app/llms.txt) and [`/llms-full.txt`](https://vowfi-five.vercel.app/llms-full.txt); what we assume agents need is in [docs/AGENT-RESEARCH.md](docs/AGENT-RESEARCH.md).
 
@@ -124,6 +126,7 @@ Every token page shows the pool ID, the token and the locked LP position, with l
 - `vowfi.eth` agent records (ENSIP-26): [`script/AgentRecords.s.sol`](script/AgentRecords.s.sol)
 - Name input verified against the factory: [`web/lib/check.ts#L27`](web/lib/check.ts#L27)
 - Agent discovery demo: [`web/scripts/trader-agent.mjs`](web/scripts/trader-agent.mjs)
+- Contract rejections, live: [`web/lib/proof.ts`](web/lib/proof.ts), [`web/scripts/rules-proof.mjs`](web/scripts/rules-proof.mjs)
 
 ## Code
 

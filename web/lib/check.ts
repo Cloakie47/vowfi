@@ -48,11 +48,13 @@ export async function resolveTokenInput(c: PublicClient, input: string):
   return { token: tokenText, ens: { name, vault, token: tokenText, verified: true } };
 }
 
+export const SCOPE = "Vowfi checks rules: who can sell, how fast, where the liquidity is and who holds the supply. It does not predict price or value; a token can pass every check and still lose value.";
+
 /// checkToken for an address or an ENS name.
 export async function checkInput(c: PublicClient, input: string) {
   const r = await resolveTokenInput(c, input);
   if ("error" in r) {
-    return { input, token: null, verdict: "fail" as const, summary: r.error.text, reasons: [r.error] };
+    return { input, token: null, verdict: "fail" as const, summary: r.error.text, scope: SCOPE, reasons: [r.error] };
   }
   const report = await checkToken(c, r.token);
   if (!r.ens) return report;
@@ -74,6 +76,7 @@ export async function checkToken(c: PublicClient, token: Address) {
       token,
       verdict: "fail" as const,
       summary: "Not launched with Vowfi: no selling plan protects this token.",
+      scope: SCOPE,
       reasons: [{ level: "fail" as const, code: "not_vowfi", text: "The Vowfi factory has no vault for this token." }],
     };
   }
@@ -177,6 +180,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     summary: verdict === "pass"
       ? "Creator share is locked in a public selling plan; no warnings."
       : verdict === "caution" ? `Plan enforced, ${warns} warning(s) to read.` : "Do not rely on this token's plan.",
+    scope: SCOPE,
     reasons: r,
     plan: d.plan,
     creator: {

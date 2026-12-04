@@ -55,7 +55,7 @@ vowfi.eth  agent-endpoint[mcp] -> https://vowfi-five.vercel.app/api/mcp
            vow.factory         -> the factory to verify against
 nova.vowfi.eth  addr -> vault   vow.plan / vow.next / vow.record -> written by the vault
 
-# a trader agent that starts from names only, refuses unsafe tokens, buys the safe one
+# a trader agent that starts from names only, refuses tokens that break its rules, buys one that meets them
 TRADER_KEY=0x... node web/scripts/trader-agent.mjs luna.vowfi.eth nova.vowfi.eth
 `)}
       </section>
@@ -81,7 +81,7 @@ claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
 GET  /api/recommend?goal=... the flow that fits your goal and why
 GET  /api/check/<token or name.vowfi.eth>  verdict (pass, caution, fail), reasons, plan, next sale, pool, holders
 GET  /api/prepare-buy?token=<token>&ethIn=0.01
-                             safety check, then a Uniswap quote and a ready Universal Router buy tx
+                             Vowfi check, then a Uniswap quote and a ready Universal Router buy tx
 GET  /api/launches           every Vowfi token
 GET  /api/keeper             open sale windows and due slices
 POST /api/prepare-launch     {creator, name, symbol, ...} -> launch tx and EIP-712 payload
@@ -91,7 +91,7 @@ POST /api/prepare-launch     {creator, name, symbol, ...} -> launch tx and EIP-7
       <section className="card space-y-3">
         <h2 className="font-medium">1. Trader agents: check before you buy</h2>
         <p className="text-sm text-zinc-500">
-          One call: <span className="mono">prepare_buy</span> runs the safety check and refuses if it fails. Otherwise it
+          One call: <span className="mono">prepare_buy</span> runs the Vowfi check and refuses if it fails. Otherwise it
           quotes the token&apos;s own pool on Uniswap&apos;s V4Quoter and returns a Uniswap Universal Router transaction{" "}
           <span className="mono">{"{to, data, value}"}</span> for your wallet to sign. Every Vowfi pool runs VowHook: buys
           pay 1%, and selling pays 2% while the creator has a sale announced or running. Or read the plan yourself from

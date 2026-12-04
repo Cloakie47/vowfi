@@ -3,7 +3,7 @@ import { serverClient } from "@/lib/check";
 import { type BuyInput, prepareBuy } from "@/lib/buy";
 
 /// POST /api/prepare-buy with JSON {token, ethIn, buyer?, slippagePct?, allowRisky?}
-/// or GET /api/prepare-buy?token=0x...&ethIn=0.01 : safety check, Uniswap quote and a ready buy transaction.
+/// or GET /api/prepare-buy?token=0x...&ethIn=0.01 : Vowfi check, Uniswap quote and a ready buy transaction.
 async function run(i: BuyInput) {
   try {
     return json(JSON.parse(JSON.stringify(await prepareBuy(serverClient(), i), (_, v) => (typeof v === "bigint" ? v.toString() : v))));
