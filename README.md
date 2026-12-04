@@ -222,9 +222,8 @@ PHASE=register forge script script/RegisterEns.s.sol --rpc-url sepolia --broadca
 node web/scripts/gen-abis.mjs
 ```
 
-## Feedback and AI use
+## Feedback
 
-- Uniswap developer feedback: [FEEDBACK.md](FEEDBACK.md)
-- How we used AI tools and what we checked ourselves: [AI_USAGE.md](AI_USAGE.md)
+Uniswap developer feedback: [FEEDBACK.md](FEEDBACK.md)
 
 Built for the ETHGlobal Agentic Markets hackathon.
