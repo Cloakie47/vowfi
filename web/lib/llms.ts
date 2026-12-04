@@ -41,6 +41,8 @@ export function llmsShort() {
     `Claude Code: claude mcp add --transport http vowfi ${MCP_URL}`,
     "Not sure which tool fits? Call the MCP tool recommend, or GET /api/recommend?goal=<your goal>.",
     "",
+    "Find us through ENS: vowfi.eth publishes agent-endpoint[mcp], agent-context and vow.factory (ENSIP-26 agent records, Ethereum Sepolia). Tokens are <label>.vowfi.eth; their address record is the token's vault. check_token and prepare_buy accept a name and verify it on chain (the name's vault must equal factory.vaultOf(vow.token)). ENS points; the contracts decide.",
+    "",
     ...roles(false),
     "## HTTP",
     "",

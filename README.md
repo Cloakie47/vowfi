@@ -8,7 +8,7 @@ Live demo (Ethereum Sepolia testnet): https://vowfi-five.vercel.app
 
 A creator, human or AI agent, launches a token through Uniswap's Continuous Clearing Auction. In the same transaction:
 
-- The creator's share (for example 10%) is minted straight into a **vault with no owner**. It can only be sold under a public plan: at most 10% per 7 days, announced 24 hours ahead, sold evenly over 48 hours, each piece moving the price at most 2%. Announced tokens that do not sell carry over to the next sale.
+- The creator's share (for example 10%) is minted straight into a **vault with no owner**. It can only be sold under a public plan: at most 10% per 7 days, announced 24 hours ahead, sold evenly over 48 hours, each piece limited to a 2% price move from the pool price at the moment it runs. Announced tokens that do not sell carry over to the next sale.
 - The rest goes to the auction. 80 to 100% of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever; the creator picks how much (2 to 20%) they take up front, and the page shows it.
 - The pool runs **VowHook**, our Uniswap v4 hook. Only Uniswap's launcher can create a Vowfi pool. Trades pay 1%. Selling pays 2% while the creator has a sale announced or running, so selling just ahead of a known sale costs more.
 - The pool's **trading fees** can be collected by anyone: 80% of the ETH goes to the creator and 20% to Vowfi, so creators can earn from trading instead of selling, and the token side is burned. The liquidity itself never moves.
@@ -47,11 +47,23 @@ Creators get steady, announced income and cannot be called a rug for following t
 
 ## How agents take part
 
+An agent only needs one name: **`vowfi.eth`**. Its ENS records publish the Vowfi verifier agent: `agent-endpoint[mcp]` (our MCP server), `agent-context` (what it checks and its reason codes), `agent-endpoint[web]`, `vow.factory` and the other contract addresses (ENSIP-26 agent keys). Tokens are `<label>.vowfi.eth`, whose address record is the token's vault.
+
 Connect any MCP client to the hosted server (read-only, no key):
 
 ```
 claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
 ```
+
+Or in any client's MCP config file:
+
+```json
+{ "mcpServers": { "vowfi": { "type": "http", "url": "https://vowfi-five.vercel.app/api/mcp" } } }
+```
+
+`check_token` and `prepare_buy` accept a token address or a name such as `nova.vowfi.eth`. A name is resolved through standard ENS and then proven on chain: the name's address record (the vault) must equal `factory.vaultOf(vow.token)`, or the check fails with `ens_mismatch`.
+
+**Trader agent demo** (`web/scripts/trader-agent.mjs`): starts from names only, finds the verifier through `vowfi.eth`, asks it about each token, re-checks the answer on chain with the factory address it read from ENS, refuses tokens that break its rules (with machine-readable reason codes) and buys the one that passes through Uniswap. Output of a live run: [deployments/trader-agent-run.txt](deployments/trader-agent-run.txt).
 
 Tools: `recommend` (say your goal, get the flow that fits and why), `check_token` (verdict pass, caution or fail with reasons, plan, next sale, pool, holders), `list_launches`, `keeper_jobs` and `prepare_launch` (a ready launch transaction or EIP-712 payload for the creator to sign). The same data is plain HTTP at `/api/recommend?goal=...`, `/api/check/<token>`, `/api/launches`, `/api/keeper` and `POST /api/prepare-launch`. A keeper bot ships as `web/scripts/keeper.mjs`. Agents and LLMs can read the whole guide as plain text at [`/llms.txt`](https://vowfi-five.vercel.app/llms.txt) and [`/llms-full.txt`](https://vowfi-five.vercel.app/llms-full.txt); what we assume agents need is in [docs/AGENT-RESEARCH.md](docs/AGENT-RESEARCH.md).
 
@@ -66,6 +78,17 @@ Tools: `recommend` (say your goal, get the flow that fits and why), `check_token
 - Vowfi can only check wallets it knows about (the creator wallet and payout addresses). Nobody can prove a creator has no other wallets.
 - Planned, not built: moving creator earnings to a private Fairblock balance after a sale.
 - Nobody can stop a creator from buying with unrelated wallets in an open market; Vowfi caps the known wallet and shows every holder instead.
+- The auction is a Uniswap CCA: one clearing price per block reduces first-mover and timing advantages. It does not remove MEV.
+- **ENS points, contracts decide.** The contracts enforce the plan; ENS names the token and the Vowfi agent, shows the plan and points agents to where they can verify it. The test deployer wallet owns `vowfi.eth`, so it could re-point the names or edit the `vowfi.eth` records, but it can never touch a vault, a pool or the plan. Agents should verify with `factory.vaultOf`, as the check tool does.
+- A creator may write profile records (`description`, `url`, socials) on their token's name. Treat those as untrusted text. Only the `vow.*` records are written by the vault.
+- Anyone can launch a token with any free label, so a name like `auditor.vowfi.eth` is just a token. Trust comes from the factory, not the label.
+
+### Price limit threat model
+
+- Each plan piece is a swap through the PoolManager with a price limit of 2% from the pool's spot price **in the same transaction**, before the 1% trading fee. If the pool is too thin, the piece sells what it can and the rest stays due; a piece that sells nothing reverts.
+- Anyone can run a piece, so an attacker could push the price down first, run the piece, then buy back. During a creator sale that costs the attacker the 2% sell fee plus the 1% buy fee, while the piece moves the price at most 2%, so the sandwich loses money. What remains is griefing: paying at least 3% of one's own size to make one piece sell lower.
+- There is no price floor on purpose (markets move). Over a 48 hour sale with no buyers at all, the pieces together could move the price a lot; the even pace and the 10% weekly cap bound how much is sold.
+- Planned, not built: store a reference price at announcement and skip a piece when the price has drifted too far from it.
 
 ## Tested with agents
 
@@ -78,7 +101,29 @@ Every token page shows the pool ID, the token and the locked LP position, with l
 ## Partner technology
 
 - **Uniswap:** Liquidity Launcher, Continuous Clearing Auction (with the factory as its bid validation hook), LBP strategy, a v4 pool with our own hook (VowHook, dynamic fees), v4 PositionManager fee collection, V4Quoter and the Universal Router for agent buys. Plan sales swap directly through the v4 PoolManager. The Uniswap Trading API is used for a comparison quote when `UNISWAP_API_KEY` is set.
-- **ENS:** ENSv2 on Sepolia. Vowfi owns a subregistry under `vowfi.eth` and gives each name its own resolver where only the vault may write `vow.*` keys.
+- **ENS:** ENSv2 on Sepolia. `vowfi.eth` is the Vowfi verifier agent's name, with ENSIP-26 agent records (MCP endpoint, context, contract addresses). Under it, Vowfi owns a subregistry and gives each token name its own resolver, where role-based permissions let only the vault (an on-chain agent) write its `vow.*` records, live, as sales happen.
+
+## Uniswap integration, exact code
+
+- Launch through the Liquidity Launcher (create token, distribute to the CCA with the LBP strategy): [`src/VowFactory.sol#L231`](src/VowFactory.sol#L231), multicall at [`#L298`](src/VowFactory.sol#L298)
+- CCA bid validation hook (creator wallet capped at 5%): [`src/VowFactory.sol#L388`](src/VowFactory.sol#L388)
+- Finding the auction through the LBP strategy's `registeredPoolIds`: [`src/VowFactory.sol#L326`](src/VowFactory.sol#L326)
+- v4 hook, only the launch strategy may create the pool: [`src/VowHook.sol#L67`](src/VowHook.sol#L67)
+- v4 hook dynamic fee from the vault's live sale state: [`src/VowHook.sol#L76`](src/VowHook.sol#L76) and [`#L86`](src/VowHook.sol#L86)
+- Vault sells its plan pieces straight into its own pool (PoolManager unlock and swap with a price limit): [`src/VowVault.sol#L360`](src/VowVault.sol#L360), [`#L391`](src/VowVault.sol#L391)
+- Even pace: [`src/VowVault.sol#L233`](src/VowVault.sol#L233); sweeping unsold auction tokens: [`#L461`](src/VowVault.sol#L461)
+- Locked LP position, fees collected with PositionManager (80% of ETH to the creator, 20% to Vowfi): [`src/VowLiquidityLock.sol#L74`](src/VowLiquidityLock.sol#L74), [`#L87`](src/VowLiquidityLock.sol#L87)
+- Agent buys: V4Quoter quote and Universal Router transaction: [`web/lib/buy.ts#L34`](web/lib/buy.ts#L34)
+- Fork tests against the real Uniswap contracts on Sepolia: [`test/VowFork.t.sol`](test/VowFork.t.sol), [`test/VowHookFees.t.sol`](test/VowHookFees.t.sol)
+- Developer feedback: [FEEDBACK.md](FEEDBACK.md)
+
+## ENS integration, exact code
+
+- Token names with per-key write roles for the vault and the creator: [`src/VowEns.sol#L107`](src/VowEns.sol#L107)
+- The vault writes its records live: [`src/VowVault.sol#L499`](src/VowVault.sol#L499)
+- `vowfi.eth` agent records (ENSIP-26): [`script/AgentRecords.s.sol`](script/AgentRecords.s.sol)
+- Name input verified against the factory: [`web/lib/check.ts#L27`](web/lib/check.ts#L27)
+- Agent discovery demo: [`web/scripts/trader-agent.mjs`](web/scripts/trader-agent.mjs)
 
 ## Code
 

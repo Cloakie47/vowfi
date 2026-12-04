@@ -363,7 +363,7 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
         </a>
       </div>
       <p className="text-sm text-zinc-500">
-        A Continuous Clearing Auction: everyone pays the same fair price per block, so there is nothing to snipe. Most
+        A Continuous Clearing Auction: everyone pays the same clearing price per block, which reduces first-mover and timing advantages. Most
         of the raise then seeds a Uniswap v4 pool whose liquidity is locked.
       </p>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">

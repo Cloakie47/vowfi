@@ -3,7 +3,7 @@ import {
   isAddress, parseAbi, parseEther, zeroAddress,
 } from "viem";
 import { DEP } from "./config";
-import { checkToken } from "./check";
+import { checkInput, resolveTokenInput } from "./check";
 import { vowVaultAbi, vowFactoryAbi } from "./abis";
 
 /// Uniswap v4 on Ethereum Sepolia (developers.uniswap.org, v4 deployments).
@@ -33,14 +33,17 @@ export type BuyInput = { token: string; ethIn: string; buyer?: string; slippageP
 /// With UNISWAP_API_KEY set on the server, a Uniswap Trading API quote is added for comparison.
 export async function prepareBuy(c: PublicClient, i: BuyInput) {
   if (!DEP) throw new Error("no deployment configured");
-  if (!isAddress(i.token)) throw new Error("token must be an address");
+  const resolved = await resolveTokenInput(c, String(i.token ?? ""));
+  if ("error" in resolved) {
+    return { ok: false as const, refused: resolved.error.text, safety: { verdict: "fail" as const, summary: resolved.error.text, reasons: [resolved.error] } };
+  }
   if (i.buyer && !isAddress(i.buyer)) throw new Error("buyer must be an address");
-  const token = i.token as Address;
+  const token = resolved.token;
   const ethIn = parseEther(String(i.ethIn || "0"));
   if (ethIn <= 0n || ethIn >= 1n << 128n) throw new Error("ethIn must be a positive amount of ETH, e.g. \"0.01\"");
   const slippagePct = Math.min(Math.max(i.slippagePct ?? 2, 0.1), 50);
 
-  const check = await checkToken(c, token);
+  const check = await checkInput(c, resolved.ens ? resolved.ens.name : token);
   const safety = { verdict: check.verdict, summary: check.summary, reasons: check.reasons };
   if (check.verdict === "fail" && !i.allowRisky) {
     return { ok: false as const, refused: "The safety check failed, so no buy was prepared. Pass allowRisky: true to override.", safety };

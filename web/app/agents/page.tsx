@@ -41,6 +41,26 @@ export default function AgentsPage() {
       </section>
 
       <section className="card space-y-3 border-blue-200">
+        <h2 className="font-medium">Find Vowfi through ENS</h2>
+        <p className="text-sm text-zinc-500">
+          All an agent needs is the name <span className="mono">vowfi.eth</span>. Its ENS records (ENSIP-26 agent keys) publish the
+          MCP endpoint, what the verifier checks, and the factory address. Every token is{" "}
+          <span className="mono">&lt;label&gt;.vowfi.eth</span>, whose address record is its vault, and only the vault can write its{" "}
+          <span className="mono">vow.*</span> records. Give <span className="mono">check_token</span> a name and it proves it on chain:
+          the name&apos;s vault must equal <span className="mono">factory.vaultOf(token)</span>. ENS points; the contracts decide.
+        </p>
+        {code(`
+vowfi.eth  agent-endpoint[mcp] -> https://vowfi-five.vercel.app/api/mcp
+           agent-context       -> what the verifier checks, reason codes
+           vow.factory         -> the factory to verify against
+nova.vowfi.eth  addr -> vault   vow.plan / vow.next / vow.record -> written by the vault
+
+# a trader agent that starts from names only, refuses unsafe tokens, buys the safe one
+TRADER_KEY=0x... node web/scripts/trader-agent.mjs luna.vowfi.eth nova.vowfi.eth
+`)}
+      </section>
+
+      <section className="card space-y-3 border-blue-200">
         <h2 className="font-medium">Connect over MCP (easiest)</h2>
         <p className="text-sm text-zinc-500">
           A hosted MCP server, read-only, no key. Tools: <span className="mono">recommend</span>, <span className="mono">check_token</span>,{" "}
@@ -52,11 +72,14 @@ https://vowfi-five.vercel.app/api/mcp
 
 # Claude Code
 claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
+
+# any MCP client config
+{ "mcpServers": { "vowfi": { "type": "http", "url": "https://vowfi-five.vercel.app/api/mcp" } } }
 `)}
         <p className="text-sm text-zinc-500">Or plain HTTP:</p>
         {code(`
 GET  /api/recommend?goal=... the flow that fits your goal and why
-GET  /api/check/<token>      verdict (pass, caution, fail), reasons, plan, next sale, pool, holders
+GET  /api/check/<token or name.vowfi.eth>  verdict (pass, caution, fail), reasons, plan, next sale, pool, holders
 GET  /api/prepare-buy?token=<token>&ethIn=0.01
                              safety check, then a Uniswap quote and a ready Universal Router buy tx
 GET  /api/launches           every Vowfi token

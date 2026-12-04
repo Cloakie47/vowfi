@@ -1,6 +1,5 @@
-import { isAddress } from "viem";
 import { CORS, json } from "@/lib/api";
-import { checkToken, dueSlices, listLaunches, serverClient } from "@/lib/check";
+import { checkInput, dueSlices, listLaunches, serverClient } from "@/lib/check";
 import { type PrepareInput, prepareLaunch } from "@/lib/prepare";
 import { type BuyInput, prepareBuy } from "@/lib/buy";
 import { mcpInstructions } from "@/lib/guide";
@@ -18,9 +17,7 @@ async function callTool(name: string, args: Record<string, unknown>) {
     case "recommend":
       return recommend(args as RecommendInput);
     case "check_token": {
-      const t = String(args.token ?? "");
-      if (!isAddress(t)) throw new Error("token must be an address");
-      return checkToken(c, t);
+      return checkInput(c, String(args.token ?? ""));
     }
     case "list_launches":
       return { launches: (await listLaunches(c)).filter(Boolean) };

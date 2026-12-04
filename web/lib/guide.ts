@@ -40,7 +40,7 @@ export const ROLES: Role[] = [
     title: "Creator agents",
     need: "I am launching a token for a person and want buyers, and their agents, to trust it.",
     why: [
-      "The creator's share is locked in a public selling plan: announced 24 hours ahead, at most 10% per week, sold evenly over 48 hours. Buyers can verify they will not be dumped on, so the token is not written off as a likely rug.",
+      "The creator's share is locked in a public selling plan: announced 24 hours ahead, at most 10% per week, sold evenly over 48 hours. Buyers can verify how fast the creator is allowed to sell before they buy, so the token is not written off as a likely rug.",
       "The creator earns steadily: the chosen up-front share of the raise (2 to 20%), planned sales, and 80% of the ETH side of the pool's trading fees.",
       "80 to 98% of the raise seeds a Uniswap v4 pool whose liquidity is locked forever.",
       "The person signs the launch (EIP-712, plan included), so you can pay gas and launch for them without being able to change the plan or take tokens.",
