@@ -41,8 +41,8 @@ export const ROLES: Role[] = [
     need: "I am launching a token for a person and want buyers, and their agents, to trust it.",
     why: [
       "The creator's share is locked in a public selling plan: announced ahead, capped per window, sold in small slices, with a price floor. Buyers can verify they will not be dumped on, so the token is not written off as a likely rug.",
-      "The creator earns steadily: the chosen up-front share of the raise (0 to 20%), planned sales, and the ETH side of the pool's trading fees.",
-      "80 to 100% of the raise seeds a Uniswap v4 pool whose liquidity is locked forever.",
+      "The creator earns steadily: the chosen up-front share of the raise (2 to 20%), planned sales, and 80% of the ETH side of the pool's trading fees.",
+      "80 to 98% of the raise seeds a Uniswap v4 pool whose liquidity is locked forever.",
       "The person signs the launch (EIP-712, plan included), so you can pay gas and launch for them without being able to change the plan or take tokens.",
     ],
     steps: [{ tool: "prepare_launch", does: "a launch transaction, or EIP-712 typed data for the creator to sign and any relayer to send" }],

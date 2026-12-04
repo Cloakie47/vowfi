@@ -51,6 +51,11 @@ contract Deploy is Script {
 
         vm.startBroadcast();
         address me = msg.sender;
+        // Receives Vowfi's fees. Defaults to the deployer on testnet; set TREASURY for anything else.
+        address treasury = vm.envOr("TREASURY", me);
+        // Blocks after an auction's claim block before a launch with no pool can be closed as failed.
+        // Demo: 300 blocks (about 1 hour on Ethereum Sepolia). Real clock: 7 days of 12 second blocks.
+        uint64 failGrace = uint64(vm.envOr("FAIL_GRACE_BLOCKS", demo ? uint256(300) : uint256(50_400)));
         VowLiquidityLock lock = new VowLiquidityLock(me);
         bytes memory hookInit =
             abi.encodePacked(type(VowHook).creationCode, abi.encode(IPoolManager(POOL_MANAGER), LBP_STRATEGY, me));
@@ -68,6 +73,8 @@ contract Deploy is Script {
             POSITION_MANAGER,
             address(hook),
             ens,
+            treasury,
+            failGrace,
             limits(demo)
         );
         ens.setFactory(address(factory));
@@ -83,6 +90,7 @@ contract Deploy is Script {
         vm.serializeAddress(o, "ens", address(ens));
         vm.serializeAddress(o, "ensRegistry", ens.registry());
         vm.serializeAddress(o, "liquidityLock", address(lock));
+        vm.serializeAddress(o, "treasury", treasury);
         vm.serializeAddress(o, "launcher", LAUNCHER);
         vm.serializeAddress(o, "lbpStrategy", LBP_STRATEGY);
         vm.serializeAddress(o, "positionManager", POSITION_MANAGER);

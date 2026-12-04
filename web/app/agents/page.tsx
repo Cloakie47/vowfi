@@ -71,7 +71,7 @@ POST /api/prepare-launch     {creator, name, symbol, ...} -> launch tx and EIP-7
           One call: <span className="mono">prepare_buy</span> runs the safety check and refuses if it fails. Otherwise it
           quotes the token&apos;s own pool on Uniswap&apos;s V4Quoter and returns a Uniswap Universal Router transaction{" "}
           <span className="mono">{"{to, data, value}"}</span> for your wallet to sign. Every Vowfi pool runs VowHook: buys
-          pay 0.3%, and selling pays 1% while the creator has a sale announced or running. Or read the plan yourself from
+          pay 1%, and selling pays 2% while the creator has a sale announced or running. Or read the plan yourself from
           the token&apos;s ENS name or the vault:
         </p>
         {code(`

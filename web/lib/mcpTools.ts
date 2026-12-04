@@ -31,7 +31,7 @@ export const TOOLS = [
     name: "prepare_buy",
     title: "Prepare a safe buy on Uniswap",
     description:
-      "Use when you have decided to buy: it runs check_token first and refuses if the verdict is fail (unless allowRisky). Then it quotes the token's own Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction (to, data, value) for your wallet to sign, with a minimum output from your slippage. Buys pay 0.3%; selling pays 1% while the creator has a sale announced or running. Nothing is sent for you.",
+      "Use when you have decided to buy: it runs check_token first and refuses if the verdict is fail (unless allowRisky). Then it quotes the token's own Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction (to, data, value) for your wallet to sign, with a minimum output from your slippage. Trades pay 1% (80% to the creator, 20% to Vowfi); selling pays 2% while the creator has a sale announced or running. Nothing is sent for you.",
     inputSchema: {
       type: "object",
       properties: {
@@ -81,7 +81,7 @@ export const TOOLS = [
         auctionBlocks: { type: "number", description: "Auction length in blocks, must divide 10,000,000; default 100" },
         floorEthPerToken: { type: "number", description: "Auction floor price, default 0.00000001" },
         minRaiseEth: { type: "string", description: "Minimum raise or bidders are refunded, default 0.01" },
-        upfrontPct: { type: "number", description: "Share of the raise the creator gets at once, 0 to 20, default 10" },
+        upfrontPct: { type: "number", description: "Share of the raise the creator gets at once, 2 to 20, default 10. Vowfi's fee of 2% of the raise is taken from it" },
         plan: { type: "object", description: "Optional stricter plan fields, e.g. {capBps: 200}" },
       },
       required: ["creator", "name", "symbol"],

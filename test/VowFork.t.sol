@@ -102,6 +102,9 @@ contract VowForkTest is Test {
     address creator = makeAddr("creator");
     address keeper = makeAddr("keeper");
     address bidder = makeAddr("bidder");
+    address treasury = makeAddr("treasury");
+    uint64 constant FAIL_GRACE = 300;
+    uint256 constant LAUNCH_FEE = 0.001 ether;
 
     function setUp() public {
         // Pinned before the live vowfi.eth registration, so the test can register it again.
@@ -124,6 +127,8 @@ contract VowForkTest is Test {
             POSITION_MANAGER,
             address(hook),
             ens,
+            treasury,
+            FAIL_GRACE,
             _plan()
         );
         ens.setFactory(address(factory));
@@ -231,8 +236,9 @@ contract VowForkTest is Test {
             deadline: block.timestamp + 1 hours
         });
         vm.recordLogs();
+        vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
-        (address t, address v) = factory.launch(p, "");
+        (address t, address v) = factory.launch{value: LAUNCH_FEE}(p, "");
         assertEq(t, token, "token address");
         assertEq(v, vaultAddr, "vault address");
         vault = VowVault(payable(v));
@@ -320,7 +326,7 @@ contract VowForkTest is Test {
         assertLe(sold, cap / 4, "slice size");
         assertGt(creator.balance, before, "creator paid");
         assertGt(keeper.balance, 0, "keeper tipped");
-        assertEq(keeper.balance + (creator.balance - before), ethOut);
+        assertEq(keeper.balance + (creator.balance - before) + ethOut * vault.SALE_FEE_BPS() / 10_000, ethOut, "creator, keeper and the 2% sale fee add up");
 
         // A second keeper cannot sell again straight away.
         vm.prank(bidder);
@@ -459,8 +465,9 @@ contract VowForkTest is Test {
         plan.notice = 600; // longer notice
         plan.period = 1200; // longer gap between windows
         (VowFactory.LaunchParams memory p, address vaultAddr) = _paramsWith(plan, creator, "STRICT");
+        vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
-        (, address v) = factory.launch(p, "");
+        (, address v) = factory.launch{value: LAUNCH_FEE}(p, "");
         assertEq(v, vaultAddr);
         VowVault.Plan memory got = VowVault(payable(v)).plan();
         assertEq(got.capBps, 200);
@@ -473,23 +480,26 @@ contract VowForkTest is Test {
         VowVault.Plan memory plan = _plan();
         plan.capBps = 600;
         (VowFactory.LaunchParams memory p,) = _paramsWith(plan, creator, "LOOSE1");
+        vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(VowFactory.PlanTooLoose.selector, "capBps"));
-        factory.launch(p, "");
+        factory.launch{value: LAUNCH_FEE}(p, "");
 
         plan = _plan();
         plan.notice = 60; // shorter notice than the limit
         (p,) = _paramsWith(plan, creator, "LOOSE2");
+        vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(VowFactory.PlanTooLoose.selector, "notice"));
-        factory.launch(p, "");
+        factory.launch{value: LAUNCH_FEE}(p, "");
 
         plan = _plan();
         plan.floorBps = 5000; // lets the price fall 50% before stopping
         (p,) = _paramsWith(plan, creator, "LOOSE3");
+        vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(VowFactory.PlanTooLoose.selector, "floorBps"));
-        factory.launch(p, "");
+        factory.launch{value: LAUNCH_FEE}(p, "");
     }
 
     function test_plan_relayerCannotSwapTheSignedPlan() public {
@@ -504,7 +514,7 @@ contract VowForkTest is Test {
         VowFactory.LaunchParams memory swapped = p;
         swapped.plan = _plan();
         vm.expectRevert(VowFactory.BadSignature.selector);
-        factory.launch(swapped, abi.encodePacked(r, s, v));
+        factory.launch{value: LAUNCH_FEE}(swapped, abi.encodePacked(r, s, v));
     }
 
     function test_launch_rejectsConfigThatLeaksTokens() public {
@@ -528,9 +538,10 @@ contract VowForkTest is Test {
             deadline: block.timestamp + 1 hours
         });
         vaultAddr;
+        vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(VowFactory.BadConfig.selector, "recipient"));
-        factory.launch(p, "");
+        factory.launch{value: LAUNCH_FEE}(p, "");
     }
 
     function test_launch_relayerNeedsCreatorSignature() public {
@@ -556,10 +567,10 @@ contract VowForkTest is Test {
 
         // A relayer with no signature cannot launch in the creator's name.
         vm.expectRevert();
-        factory.launch(p, "");
+        factory.launch{value: LAUNCH_FEE}(p, "");
 
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, factory.launchDigest(p, 0));
-        (address t,) = factory.launch(p, abi.encodePacked(r, s, v));
+        (address t,) = factory.launch{value: LAUNCH_FEE}(p, abi.encodePacked(r, s, v));
         assertEq(t, token);
     }
 
@@ -629,7 +640,7 @@ contract VowForkTest is Test {
         vm.prank(keeper);
         (, uint256 ethOut) = vault.executeSlice();
         assertGt(fresh.balance, 0, "fresh address paid");
-        assertEq(fresh.balance + keeper.balance, ethOut);
+        assertEq(fresh.balance + keeper.balance + ethOut * vault.SALE_FEE_BPS() / 10_000, ethOut);
         assertEq(creator.balance, creatorBefore, "main wallet untouched");
         // Only ETH leaves to the payout address; the vault's tokens only ever go into the pool.
         assertEq(IERC20(token).balanceOf(fresh), 0);

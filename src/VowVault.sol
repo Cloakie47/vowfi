@@ -19,6 +19,9 @@ import {TickMath} from "@uniswap/v4-core/src/libraries/TickMath.sol";
 interface IFactoryRefs {
     function liquidityLock() external view returns (address);
     function positionManager() external view returns (address);
+    function treasury() external view returns (address);
+    function upfrontBps(address token) external view returns (uint16);
+    function failAfterBlock(address token) external view returns (uint256);
 }
 
 interface IPositionManagerLike {
@@ -112,6 +115,9 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     uint256 public totalExpired;
     uint256 public totalEthToCreator;
     uint256 public totalBurned; // unsold auction and leftover pool tokens, burned so the vault never holds more than the creator's share
+    uint256 public totalEthToTreasury; // Vowfi's fees taken by this vault (raise fee and sale fee)
+    bool public raiseFeeTaken;
+    bool public launchFailed; // the pool never came: the whole creator share was burned
 
     /// Where excess tokens go. The token has no burn function, so they are sent to this unspendable address.
     address public constant BURN = 0x000000000000000000000000000000000000dEaD;
@@ -119,6 +125,10 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     uint256 public constant KEEPER_GAS = 300_000;
     /// The gas cover is never more than this share of the slice's ETH.
     uint256 public constant MAX_GAS_TIP_BPS = 500;
+    /// Vowfi's fee on the ETH of each planned creator sale. Fixed in the code.
+    uint256 public constant SALE_FEE_BPS = 200;
+    /// Vowfi's fee on a successful raise, taken from the creator's up-front share. Fixed in the code.
+    uint256 public constant RAISE_FEE_BPS = 200;
 
     // ---------------------------------------------------------------- events
 
@@ -135,6 +145,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     event CapLoosened(uint16 oldBps, uint16 newBps);
     event ProceedsReleased(uint256 amount);
     event ExcessBurned(uint256 amount);
+    event FeePaid(address indexed treasury, uint256 amount, bool raise);
+    event LaunchFailed(uint256 burned);
 
     // ---------------------------------------------------------------- errors
 
@@ -156,6 +168,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     error BadPlan();
     error EthTransferFailed();
     error BadPayTo();
+    error LaunchIsFailed();
+    error NotFailedYet(uint256 afterBlock);
 
     constructor(
         IERC20 _token,
@@ -233,6 +247,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     ///         A pool someone else created for the same pair cannot be bound: its position is not in the lock.
     function bindPool(uint256 lpTokenId) external {
         if (poolBound) revert AlreadyBound();
+        if (launchFailed) revert LaunchIsFailed();
         IPositionManagerLike pm = IPositionManagerLike(IFactoryRefs(factory).positionManager());
         if (pm.ownerOf(lpTokenId) != IFactoryRefs(factory).liquidityLock()) revert NoPool();
         (PoolKey memory k,) = pm.getPoolAndPositionInfo(lpTokenId);
@@ -246,7 +261,42 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         poolBound = true;
         emit PoolBound(_key.toId(), address(_key.hooks));
         _burnExcess();
+        _takeRaiseFee();
         publish();
+    }
+
+    /// @dev The up-front share of the raise reaches this vault when the pool is created, before it can be
+    ///      bound. Vowfi's fee is 2% of the whole raise, taken from that share once: the share is
+    ///      upfrontBps of the raise, so the fee is balance * RAISE_FEE_BPS / upfrontBps (never above the balance).
+    function _takeRaiseFee() internal {
+        raiseFeeTaken = true;
+        uint256 bal = address(this).balance;
+        uint256 up = IFactoryRefs(factory).upfrontBps(address(token));
+        if (bal == 0 || up == 0) return;
+        _payFee(Math.min(bal, bal * RAISE_FEE_BPS / up), true);
+    }
+
+    function _payFee(uint256 amount, bool raise) internal {
+        if (amount == 0) return;
+        address t = IFactoryRefs(factory).treasury();
+        totalEthToTreasury += amount;
+        _sendEth(t, amount);
+        emit FeePaid(t, amount, raise);
+    }
+
+    /// @notice If the auction failed (no pool was bound well after it ended), anyone can burn the whole
+    ///         creator share. The token is then marked as a failed launch and can never be sold from here.
+    function closeFailedLaunch() external nonReentrant {
+        if (poolBound) revert AlreadyBound();
+        if (launchFailed) revert LaunchIsFailed();
+        uint256 afterBlock = IFactoryRefs(factory).failAfterBlock(address(token));
+        if (afterBlock == 0 || block.number <= afterBlock) revert NotFailedYet(afterBlock);
+        launchFailed = true;
+        uint256 bal = token.balanceOf(address(this));
+        totalBurned += bal;
+        if (bal > 0) token.safeTransfer(BURN, bal);
+        emit LaunchFailed(bal);
+        _publishState();
     }
 
     // ---------------------------------------------------------------- announcements
@@ -348,10 +398,12 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
 
         // Tip = plan share plus the keeper's gas at the current base fee (capped), so running a slice never costs a keeper money.
         uint256 tip = ethOut * _plan.tipBps / 10_000 + Math.min(block.basefee * KEEPER_GAS, ethOut * MAX_GAS_TIP_BPS / 10_000);
-        uint256 toCreator = ethOut - tip;
+        uint256 fee = ethOut * SALE_FEE_BPS / 10_000;
+        uint256 toCreator = ethOut - tip - fee;
         totalEthToCreator += toCreator;
         _sendEth(w.payTo, toCreator);
         if (tip > 0) _sendEth(msg.sender, tip);
+        _payFee(fee, false);
         emit SliceExecuted(windowsOpened, msg.sender, sold, toCreator, tip, w.payTo);
         _publishState();
     }
@@ -437,7 +489,10 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         emit ExcessBurned(excess);
     }
 
+    /// @notice Send the vault's ETH (the up-front share of the raise) to the creator. Only after the pool
+    ///         is bound, so Vowfi's raise fee is always taken first.
     function releaseProceeds() external nonReentrant {
+        if (!poolBound) revert PoolNotBound();
         uint256 bal = address(this).balance;
         if (bal == 0) return;
         totalEthToCreator += bal;

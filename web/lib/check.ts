@@ -43,6 +43,9 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
   const remainingShare = d.allocation - d.totalSold;
 
   // Hard rules
+  if (d.launchFailed) {
+    r.push({ level: "fail", code: "launch_failed", text: "The auction failed and no pool was ever created; the whole creator share was burned. This token cannot be traded on Vowfi." });
+  }
   r.push(d.genuine
     ? { level: "pass", code: "genuine", text: "Vault was deployed by the Vowfi factory for this token." }
     : { level: "fail", code: "not_genuine", text: "Vault is not the factory's vault for this token." });
@@ -67,10 +70,10 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
   } else {
     r.push({ level: "pass", code: "liquidity_locked", text: "Uniswap v4 pool liquidity is held forever by the Vowfi lock." });
     if (d.fees?.hooked) {
-      r.push({ level: "pass", code: "vow_hook", text: `Pool uses VowHook: only Uniswap's launcher could create it; buys pay 0.3%, and selling pays 1% while a creator sale is announced or running (now ${d.fees.sellFeeBps / 100}%).` });
+      r.push({ level: "pass", code: "vow_hook", text: `Pool uses VowHook: only Uniswap's launcher could create it; buys pay ${d.fees.buyFeeBps / 100}%, and selling pays more while a creator sale is announced or running (now ${d.fees.sellFeeBps / 100}%).` });
     }
     if (d.fees) {
-      r.push({ level: "info", code: "fees", text: `Trading fees collected so far: ${formatEther(d.fees.ethToCreator)} ETH to the creator, ${tok(d.fees.tokensBurned)} ${d.symbol} burned. Anyone can call collectFees(${d.fees.lpTokenId}) on the lock.` });
+      r.push({ level: "info", code: "fees", text: `Trading fees collected so far: ${formatEther(d.fees.ethToCreator)} ETH to the creator, ${formatEther(d.fees.ethToTreasury)} ETH to Vowfi, ${tok(d.fees.tokensBurned)} ${d.symbol} burned. Anyone can call collectFees(${d.fees.lpTokenId}) on the lock.` });
     }
   }
   r.push(d.upfrontBps === 0
@@ -134,7 +137,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     pool: d.pool
       ? {
           id: d.pool.poolId, liquidity: d.pool.liquidity.toString(), ethPerToken: price ?? null,
-          hook: d.pool.key.hooks, buyFee: "0.3%", sellFeeNow: d.fees ? `${d.fees.sellFeeBps / 100}%` : null,
+          hook: d.pool.key.hooks, buyFee: d.fees ? `${d.fees.buyFeeBps / 100}%` : null, sellFeeNow: d.fees ? `${d.fees.sellFeeBps / 100}%` : null,
           lpTokenId: d.fees?.lpTokenId.toString() ?? null,
           feesCollected: d.fees ? { ethToCreator: d.fees.ethToCreator.toString(), tokensBurned: d.fees.tokensBurned.toString() } : null,
           uniswap: `https://app.uniswap.org/explore/pools/ethereum_sepolia/${d.pool.poolId}`,
