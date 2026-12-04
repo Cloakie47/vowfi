@@ -1,7 +1,7 @@
 /// The MCP tools Vowfi serves. Each description starts with when to use the tool, then what it returns, so an agent
 /// can pick the right one from the list alone. Kept outside the route file so /llms-full.txt can print them too.
 
-const TOKEN = { type: "string", description: "Token address on Ethereum Sepolia (0x...)" };
+const TOKEN = { type: "string", description: "Token address on Ethereum Sepolia (0x...) or its ENS name (e.g. nova.vowfi.eth). A name is resolved through ENS and verified against the Vowfi factory." };
 const READ_ONLY = { readOnlyHint: true, openWorldHint: true };
 
 export const TOOLS = [

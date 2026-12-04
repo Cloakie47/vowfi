@@ -9,7 +9,7 @@ Research of December 3, 2026, read together with our simulation data ([SIMULATIO
 | pump.fun and other bonding curves | Launching is fast and anyone can do it | Solidus Labs classed about 98.6% of tokens as rugs or pump and dumps (pump.fun disputes this). Creators can sell whenever they like. Developer-funded sniper wallets are common |
 | Clanker, Zora, Base creator coins | Liquidity is locked and creators earn fees | The creator's supply has no rules. Snipers took about $1.3M on the Jesse coin |
 | Doppler (a Uniswap v4 hook) | Good price discovery | Nothing about how the creator sells later |
-| Uniswap CCA and Liquidity Launcher | Fair price each block, so sniping does not pay | Nothing about the team's tokens after launch |
+| Uniswap CCA and Liquidity Launcher | One clearing price per block, which reduces first-mover and timing advantages | Nothing about the team's tokens after launch |
 | Virtuals Genesis | Developer vesting and a "Dev Lock" | Opt-in, and the developer can sell everything when the lock ends |
 | Team.Finance, UNCX, Streamflow locks | Time locks | One unlock day means one big sale. The lockers themselves were hacked (Team.Finance lost $14.5M) |
 

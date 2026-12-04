@@ -1,5 +1,7 @@
-import { type Address, type PublicClient, createPublicClient, formatEther, http } from "viem";
+import { type Address, type PublicClient, createPublicClient, formatEther, http, isAddress, zeroAddress } from "viem";
 import { sepolia } from "viem/chains";
+import { normalize } from "viem/ens";
+import { vowFactoryAbi } from "./abis";
 import { DEP, EXPLORER, RPC_URL } from "./config";
 import { duration, sqrtToEthPerToken } from "./format";
 import { loadHolders } from "./holders";
@@ -16,6 +18,53 @@ export type Reason = { level: Level; code: string; text: string };
 
 const tok = (v: bigint) => Number(formatEther(v)).toLocaleString("en-US", { maximumFractionDigits: 2 });
 const pctOf = (a: bigint, b: bigint) => (b === 0n ? 0 : Number((a * 1_000_000n) / b) / 10_000);
+
+export type EnsProof = { name: string; vault: Address; token: Address; verified: true };
+
+/// Turns "0x..." or an ENS name such as "nova.vowfi.eth" into a token address. A name is resolved through
+/// standard ENS (ENSv2 Universal Resolver), and then proven against the contracts: the name's addr record
+/// (the vault) must equal the Vowfi factory's vaultOf(vow.token). ENS points; the contracts decide.
+export async function resolveTokenInput(c: PublicClient, input: string):
+  Promise<{ token: Address; ens?: EnsProof } | { error: Reason; name: string }> {
+  const s = input.trim();
+  if (isAddress(s)) return { token: s };
+  let name: string;
+  try {
+    name = normalize(s);
+  } catch {
+    return { name: s, error: { level: "fail", code: "bad_input", text: "Give a token address (0x...) or an ENS name such as nova.vowfi.eth." } };
+  }
+  const [vault, tokenText] = await Promise.all([
+    c.getEnsAddress({ name }).catch(() => null),
+    c.getEnsText({ name, key: "vow.token" }).catch(() => null),
+  ]);
+  if (!vault || !tokenText || !isAddress(tokenText)) {
+    return { name, error: { level: "fail", code: "ens_unresolved", text: `${name} does not resolve to a Vowfi vault and token on Ethereum Sepolia.` } };
+  }
+  const real = await c.readContract({ address: DEP!.factory, abi: vowFactoryAbi, functionName: "vaultOf", args: [tokenText] });
+  if (real === zeroAddress || real.toLowerCase() !== vault.toLowerCase()) {
+    return { name, error: { level: "fail", code: "ens_mismatch", text: `${name} claims token ${tokenText}, but the Vowfi factory does not confirm its vault. Do not trust this name.` } };
+  }
+  return { token: tokenText, ens: { name, vault, token: tokenText, verified: true } };
+}
+
+/// checkToken for an address or an ENS name.
+export async function checkInput(c: PublicClient, input: string) {
+  const r = await resolveTokenInput(c, input);
+  if ("error" in r) {
+    return { input, token: null, verdict: "fail" as const, summary: r.error.text, reasons: [r.error] };
+  }
+  const report = await checkToken(c, r.token);
+  if (!r.ens) return report;
+  return {
+    ...report,
+    ensProof: r.ens,
+    reasons: [
+      { level: "pass" as const, code: "ens_verified", text: `${r.ens.name} resolves through ENS to vault ${r.ens.vault}, and the Vowfi factory confirms that vault for token ${r.ens.token}.` },
+      ...report.reasons,
+    ],
+  };
+}
 
 /// Everything an agent needs before buying or keeping a token, as plain JSON with a verdict and reasons.
 export async function checkToken(c: PublicClient, token: Address) {
