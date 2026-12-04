@@ -88,7 +88,7 @@ export function Sidebar() {
         <p className="px-3">
           {DEPLOYMENT_NAME === "local" ? "Local copy of Ethereum Sepolia" : "Ethereum Sepolia testnet"}. Test ETH only.
         </p>
-        {DEP?.demoClock && <p className="px-3">Demo clock: 48 hours is 2 minutes, 30 days is 10 minutes.</p>}
+        {DEP?.demoClock && <p className="px-3">Demo clock: 24 hours notice is 2 minutes, a 48 hour sale is 5 minutes, 7 days is 10 minutes.</p>}
       </div>
     </aside>
   );

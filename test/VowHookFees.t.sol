@@ -58,7 +58,7 @@ contract VowHookFeesTest is VowForkTest {
         assertLt(ethDuringSale, ethNoSale * 9960 / 10_000, "at least 0.4% less ETH out (1% more fee, softened by price impact)");
 
         // The window ends: back to 1%.
-        (,,, uint64 end,,,,) = vault.current();
+        (,,, uint64 end,,) = vault.current();
         vm.warp(end + 1);
         assertEq(hook.feeFor(address(t), k, false), 10_000, "1% again after the window");
     }

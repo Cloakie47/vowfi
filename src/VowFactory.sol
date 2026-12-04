@@ -162,17 +162,13 @@ contract VowFactory is EIP712, ReentrancyGuard {
     function checkPlan(VowVault.Plan memory p) public view {
         VowVault.Plan memory l = _limits;
         if (p.capBps > l.capBps) revert PlanTooLoose("capBps");
-        if (p.emergencyBps > l.emergencyBps) revert PlanTooLoose("emergencyBps");
-        if (p.floorBps > l.floorBps) revert PlanTooLoose("floorBps");
-        if (p.sliceBps > l.sliceBps) revert PlanTooLoose("sliceBps");
         if (p.impactBps > l.impactBps) revert PlanTooLoose("impactBps");
         if (p.notice < l.notice) revert PlanTooLoose("notice");
         if (p.period < l.period) revert PlanTooLoose("period");
-        if (p.emergencyNotice < l.emergencyNotice) revert PlanTooLoose("emergencyNotice");
-        if (p.emergencyPeriod < l.emergencyPeriod) revert PlanTooLoose("emergencyPeriod");
+        if (p.window < l.window) revert PlanTooLoose("window");
         if (p.sliceGap < l.sliceGap) revert PlanTooLoose("sliceGap");
         if (p.loosenDelay < l.loosenDelay) revert PlanTooLoose("loosenDelay");
-        // tipBps, window and the remaining sanity checks are enforced by the vault itself.
+        // tipBps and the remaining sanity checks are enforced by the vault itself.
     }
 
     /// @notice True only for vaults this factory deployed, with their real token.

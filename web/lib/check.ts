@@ -3,7 +3,7 @@ import { sepolia } from "viem/chains";
 import { DEP, EXPLORER, RPC_URL } from "./config";
 import { duration, sqrtToEthPerToken } from "./format";
 import { loadHolders } from "./holders";
-import { type TokenData, listTokens, loadToken, sellableBeforeFloor } from "./vow";
+import { type TokenData, listTokens, loadToken, maxPerPiece } from "./vow";
 
 export const SITE = "https://vowfi-five.vercel.app";
 
@@ -53,9 +53,9 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
   r.push(d.held <= remainingShare
     ? { level: "pass", code: "vault_share", text: `Vault holds ${tok(d.held)} ${d.symbol}, at most the creator's remaining share; ${tok(d.totalBurned)} unsold tokens were burned.` }
     : { level: "warn", code: "vault_excess", text: `Vault holds ${tok(d.held - remainingShare)} more than the creator share; anyone can call burnExcess() to burn it.` });
-  const within = d.plan.capBps <= d.limits.capBps && d.plan.notice >= d.limits.notice && d.plan.floorBps <= d.limits.floorBps;
+  const within = d.plan.capBps <= d.limits.capBps && d.plan.notice >= d.limits.notice && d.plan.window >= d.limits.window && d.plan.period >= d.limits.period;
   r.push(within
-    ? { level: "pass", code: "plan_within_limits", text: `Plan: at most ${d.plan.capBps / 100}% of the creator share every ${duration(d.plan.period)}, announced ${duration(d.plan.notice)} ahead, sold in slices, stops if the price falls ${d.plan.floorBps / 100}%.` }
+    ? { level: "pass", code: "plan_within_limits", text: `Plan: at most ${d.plan.capBps / 100}% of the creator share every ${duration(d.plan.period)}, announced ${duration(d.plan.notice)} ahead, sold evenly over ${duration(d.plan.window)}, each piece moving the price at most ${d.plan.impactBps / 100}%. Announced but unsold tokens carry over to the next sale.` }
     : { level: "fail", code: "plan_too_loose", text: "Plan is looser than the factory's safe limits." });
   if (d.pendingCapBps > 0) {
     r.push({ level: "warn", code: "cap_loosening", text: `Creator asked to loosen the cap to ${d.pendingCapBps / 100}% from ${new Date(Number(d.pendingCapAt) * 1000).toISOString()}.` });
@@ -95,16 +95,17 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
 
   // Sales
   let sale = null;
-  let sellable: bigint | null = null;
   if (w.end !== 0n && now < w.end) {
-    sellable = d.pool ? sellableBeforeFloor(d.pool.liquidity, d.pool.sqrtP, w.maxSqrtPriceX96) : null;
     const left = w.amount - w.sold;
+    const length = w.end - w.start;
+    const perHour = length > 0n ? (w.amount * 3600n) / length : 0n;
+    const piece = d.pool ? maxPerPiece(d.pool.liquidity, d.pool.sqrtP, d.plan.impactBps) : null;
     const status = now < w.start ? `starts in ${duration(w.start - now)}` : `selling now, ends in ${duration(w.end - now)}`;
-    r.push({ level: "info", code: w.emergency ? "emergency_sale" : "sale_window",
-      text: `${w.emergency ? "Emergency sale" : "Planned sale"} of ${tok(left)} ${d.symbol} ${status}${sellable !== null ? `; about ${tok(sellable < left ? sellable : left)} can sell before the price floor at today's depth` : ""}.` });
+    r.push({ level: "info", code: "sale_window",
+      text: `Planned sale of ${tok(left)} ${d.symbol} ${status}, sold evenly over ${duration(length)} (about ${tok(perHour)} per hour)${piece !== null ? `; each piece at most ${tok(piece)} at today's depth` : ""}.` });
     sale = {
-      emergency: w.emergency, amount: w.amount.toString(), sold: w.sold.toString(), start: Number(w.start), end: Number(w.end),
-      payTo: w.payTo, sellableBeforeFloor: sellable?.toString() ?? null,
+      amount: w.amount.toString(), sold: w.sold.toString(), start: Number(w.start), end: Number(w.end),
+      payTo: w.payTo, perHour: perHour.toString(), dueNow: d.sellableNow.toString(), maxPerPiece: piece?.toString() ?? null,
     };
   } else {
     r.push({ level: "pass", code: "no_sale", text: d.nextNormalAnnounceAt > now
@@ -131,7 +132,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     plan: d.plan,
     creator: {
       wallet: d.creator, holds: d.creatorHeld.toString(), share: d.allocation.toString(), sold: d.totalSold.toString(),
-      expired: d.totalExpired.toString(), ethReceived: d.totalEthToCreator.toString(), upfrontBps: d.upfrontBps,
+      carryOver: d.carryOver.toString(), ethReceived: d.totalEthToCreator.toString(), upfrontBps: d.upfrontBps,
     },
     sale,
     pool: d.pool

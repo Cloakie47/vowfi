@@ -38,10 +38,7 @@ contract DemoLaunch is Script {
         address creator = msg.sender;
         VowVault.Plan memory plan = factory.planLimits();
         uint16 capBps = uint16(vm.envOr("CAP_BPS", uint256(0))); // optional stricter cap
-        if (capBps != 0) {
-            plan.capBps = capBps;
-            if (plan.emergencyBps > capBps) plan.emergencyBps = capBps;
-        }
+        if (capBps != 0) plan.capBps = capBps;
         address token = factory.predictToken(name, symbol);
         uint128 allocation = uint128(uint256(SUPPLY) * CREATOR_BPS / 10_000);
         address vault = factory.predictVault(token, creator, FEE, TICK_SPACING, allocation, label, plan);

@@ -14,24 +14,20 @@ import type { Plan } from "@/lib/vow";
 import { PLAN_ROWS, fmt } from "./PlanTable";
 import { TxStatus } from "./TxStatus";
 
-// Which way is stricter for each setting. Window and tip are free choices within the vault's own checks.
+// Which way is stricter for each setting. The tip is a free choice within the vault's own checks.
 const STRICT: Partial<Record<keyof Plan, "lower" | "higher">> = {
   capBps: "lower",
-  emergencyBps: "lower",
-  floorBps: "lower",
-  sliceBps: "lower",
   impactBps: "lower",
   notice: "higher",
+  window: "higher",
   period: "higher",
-  emergencyNotice: "higher",
-  emergencyPeriod: "higher",
   sliceGap: "higher",
   loosenDelay: "higher",
 };
 
 function range(key: keyof Plan, limit: number, plan: Plan): [number, number, number] {
   if (key === "tipBps") return [0, 100, 1];
-  if (key === "window") return [Math.max(1, plan.sliceGap), plan.period, Math.max(1, Math.round(plan.period / 100))];
+  if (key === "window") return [limit, Math.max(limit, plan.period - plan.notice), Math.max(1, Math.round(limit / 20))];
   if (STRICT[key] === "lower") return [Math.min(10, limit), limit, Math.max(1, Math.round(limit / 50))];
   return [limit, limit * 12, Math.max(1, Math.round(limit / 20))];
 }
@@ -205,8 +201,9 @@ export function LaunchForm() {
         </div>
         <p className="text-sm">
           In plain words: you can sell at most <b>{pct(plan.capBps)}</b> of your share every{" "}
-          <b>{duration(plan.period)}</b>, announced <b>{duration(plan.notice)}</b> ahead, in slices, and selling stops if
-          the price falls more than <b>{pct(plan.floorBps)}</b>.
+          <b>{duration(plan.period)}</b>, announced <b>{duration(plan.notice)}</b> ahead, sold evenly over{" "}
+          <b>{duration(plan.window)}</b>, each piece moving the price at most <b>{pct(plan.impactBps)}</b>. Anything
+          announced that does not sell carries over to your next sale.
         </p>
       </div>
 

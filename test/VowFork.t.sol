@@ -156,19 +156,14 @@ contract VowForkTest is Test {
     }
 
     function _plan() internal pure returns (VowVault.Plan memory) {
-        // Compressed clock for testnet: 30 days -> 10 minutes, 48h -> 2 minutes.
+        // Compressed clock for testnet: 7 days -> 10 minutes, 24h notice -> 2 minutes, 48h sale -> 5 minutes.
         return VowVault.Plan({
-            capBps: 500,
-            emergencyBps: 200,
-            floorBps: 1000,
-            sliceBps: 2500,
+            capBps: 1000,
             impactBps: 200,
             tipBps: 10,
             notice: 120,
             window: 300,
             period: 600,
-            emergencyNotice: 30,
-            emergencyPeriod: 1800,
             sliceGap: 30,
             loosenDelay: 600
         });
@@ -302,7 +297,7 @@ contract VowForkTest is Test {
 
         // Over-cap announcement fails.
         uint256 cap = vault.normalAllowance();
-        assertEq(cap, vault.creatorShare() * 500 / 10_000);
+        assertEq(cap, vault.creatorShare() * 1000 / 10_000);
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(VowVault.OverCap.selector, cap + 1, cap));
         vault.announceSale(cap + 1, address(0));
@@ -323,7 +318,8 @@ contract VowForkTest is Test {
         vm.prank(keeper);
         (uint256 sold, uint256 ethOut) = vault.executeSlice();
         assertGt(sold, 0, "sold");
-        assertLe(sold, cap / 4, "slice size");
+        // Even pace: one second in, only (1 + 30) / 300 of the sale may have sold.
+        assertLe(sold, cap * 31 / 300, "no front-loading");
         assertGt(creator.balance, before, "creator paid");
         assertGt(keeper.balance, 0, "keeper tipped");
         assertEq(keeper.balance + (creator.balance - before) + ethOut * vault.SALE_FEE_BPS() / 10_000, ethOut, "creator, keeper and the 2% sale fee add up");
@@ -339,11 +335,13 @@ contract VowForkTest is Test {
         vm.expectRevert();
         vault.announceSale(1 ether, address(0));
 
-        // After the period, the unsold part has expired and the next window opens.
+        // After the period, the unsold part carries over and the next window opens.
         vm.warp(block.timestamp + 300);
+        uint256 base = vault.creatorShare() * 1000 / 10_000;
+        assertEq(vault.normalAllowance(), base + (cap - sold), "unsold carries into the next sale");
         vm.prank(creator);
         vault.announceSale(1 ether, address(0));
-        assertGt(vault.totalExpired(), 0, "unsold expired");
+        assertEq(vault.carryOver(), cap - sold - 1 ether, "carry not announced stays for later");
         assertEq(vault.totalSold(), sold);
         assertEq(IERC20(token).balanceOf(address(vault)) + sold, vault.creatorShare() + _leftoverTokens(token, vault, sold));
     }
@@ -398,19 +396,48 @@ contract VowForkTest is Test {
         vm.stopPrank();
     }
 
-    function test_emergency_isCappedAndCountsAgainstNextWindow() public {
+    function test_pace_soldEvenlyAcrossTheWindow() public {
         (, VowVault vault, address auction, uint64 endBlock) = _launch();
         _runAuctionAndMigrate(auction, endBlock);
         _bind(vault);
-
-        uint256 eCap = vault.emergencyAllowance();
+        uint256 cap = vault.normalAllowance();
         vm.prank(creator);
-        vm.expectRevert();
-        vault.announceEmergency(eCap + 1, address(0));
+        vault.announceSale(cap, address(0));
+        (,, uint64 start, uint64 end,,) = vault.current();
+        assertEq(end - start, 300, "48 hour sale (5 minutes on the demo clock)");
 
+        // A keeper that waits does not get a bigger catch-up piece than the clock allows.
+        uint256 t = start;
+        while (t < end) {
+            vm.warp(t);
+            vm.prank(keeper);
+            try vault.executeSlice() {} catch {}
+            (, uint128 sold,,,,) = vault.current();
+            uint256 elapsed = t - start + 30;
+            uint256 paceCap = elapsed >= 300 ? cap : cap * elapsed / 300;
+            assertLe(sold, paceCap, "never ahead of the even pace");
+            t += 30;
+        }
+        (, uint128 soldAll,,,,) = vault.current();
+        assertGt(soldAll, cap * 9 / 10, "an ordinary pool absorbs nearly all of it");
+    }
+
+    function test_carryOver_unannouncedAllowanceDoesNotBuildUp() public {
+        (, VowVault vault, address auction, uint64 endBlock) = _launch();
+        _runAuctionAndMigrate(auction, endBlock);
+        _bind(vault);
+        uint256 base = vault.normalAllowance();
+        // Skip several periods without announcing anything: the allowance stays one period's worth.
+        vm.warp(block.timestamp + 5 * 600);
+        assertEq(vault.normalAllowance(), base, "holding does not bank allowance");
+        // Announce, sell nothing, let the window end: the whole announced amount carries over.
         vm.prank(creator);
-        vault.announceEmergency(eCap, address(0));
-        assertEq(vault.normalAllowance(), vault.creatorShare() * 500 / 10_000 - eCap);
+        vault.announceSale(base, address(0));
+        vm.warp(vault.nextNormalAnnounceAt());
+        assertEq(vault.normalAllowance(), 2 * base, "announced but unsold carries over");
+        vm.prank(creator);
+        vault.announceSale(2 * base, address(0));
+        assertEq(vault.carryOver(), 0);
     }
 
     function test_cap_tightenNow_loosenLater() public {
@@ -419,18 +446,18 @@ contract VowForkTest is Test {
         vault.tightenCap(300);
         assertEq(vault.plan().capBps, 300);
 
-        // Never above the factory's safe limit (500).
+        // Never above the factory's safe limit (1000).
         vm.prank(creator);
         vm.expectRevert(VowVault.NotLooser.selector);
-        vault.requestLoosenCap(800);
+        vault.requestLoosenCap(1500);
 
         vm.prank(creator);
-        vault.requestLoosenCap(500);
+        vault.requestLoosenCap(1000);
         vm.expectRevert();
         vault.applyLoosenCap();
         vm.warp(block.timestamp + 601);
         vault.applyLoosenCap();
-        assertEq(vault.plan().capBps, 500);
+        assertEq(vault.plan().capBps, 1000);
     }
 
     function _paramsWith(VowVault.Plan memory plan, address who, string memory name)
@@ -460,8 +487,7 @@ contract VowForkTest is Test {
 
     function test_plan_creatorChoosesStricterPlan() public {
         VowVault.Plan memory plan = _plan();
-        plan.capBps = 200; // 2% per window instead of 5%
-        plan.emergencyBps = 100;
+        plan.capBps = 200; // 2% per period instead of 10%
         plan.notice = 600; // longer notice
         plan.period = 1200; // longer gap between windows
         (VowFactory.LaunchParams memory p, address vaultAddr) = _paramsWith(plan, creator, "STRICT");
@@ -473,12 +499,12 @@ contract VowForkTest is Test {
         assertEq(got.capBps, 200);
         assertEq(got.notice, 600);
         assertEq(got.period, 1200);
-        assertEq(VowVault(payable(v)).maxCapBps(), 500);
+        assertEq(VowVault(payable(v)).maxCapBps(), 1000);
     }
 
     function test_plan_looserThanLimitsIsRejected() public {
         VowVault.Plan memory plan = _plan();
-        plan.capBps = 600;
+        plan.capBps = 1100;
         (VowFactory.LaunchParams memory p,) = _paramsWith(plan, creator, "LOOSE1");
         vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
@@ -494,11 +520,11 @@ contract VowForkTest is Test {
         factory.launch{value: LAUNCH_FEE}(p, "");
 
         plan = _plan();
-        plan.floorBps = 5000; // lets the price fall 50% before stopping
+        plan.window = 100; // a faster sale than the limit
         (p,) = _paramsWith(plan, creator, "LOOSE3");
         vm.deal(creator, LAUNCH_FEE);
         vm.prank(creator);
-        vm.expectRevert(abi.encodeWithSelector(VowFactory.PlanTooLoose.selector, "floorBps"));
+        vm.expectRevert(abi.encodeWithSelector(VowFactory.PlanTooLoose.selector, "window"));
         factory.launch{value: LAUNCH_FEE}(p, "");
     }
 
@@ -506,7 +532,6 @@ contract VowForkTest is Test {
         (address signer, uint256 pk) = makeAddrAndKey("planSigner");
         VowVault.Plan memory strict = _plan();
         strict.capBps = 100;
-        strict.emergencyBps = 50;
         (VowFactory.LaunchParams memory p,) = _paramsWith(strict, signer, "SIGNED");
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, factory.launchDigest(p, 0));
 
@@ -632,7 +657,7 @@ contract VowForkTest is Test {
 
         vm.prank(creator);
         vault.announceSale(cap, fresh);
-        (,,,,,,, address payTo) = vault.current();
+        (,,,,, address payTo) = vault.current();
         assertEq(payTo, fresh, "payout fixed at announcement");
 
         vm.warp(block.timestamp + 121);

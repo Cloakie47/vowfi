@@ -64,6 +64,10 @@ contract VowCreatorAttacksTest is VowForkTest {
         _bind(vault);
     }
 
+    function _sqrtPrice(VowVault vault) internal view returns (uint160 p) {
+        (p,,,) = StateLibrary.getSlot0(PM, PoolIdLibrary.toId(vault.poolKey()));
+    }
+
     function _now() internal view returns (uint256) {
         return vm.getBlockTimestamp();
     }
@@ -75,9 +79,6 @@ contract VowCreatorAttacksTest is VowForkTest {
         vm.prank(creator);
         vm.expectRevert(VowVault.PoolNotBound.selector);
         vault.announceSale(cap, address(0));
-        vm.prank(creator);
-        vm.expectRevert(VowVault.PoolNotBound.selector);
-        vault.announceEmergency(1, address(0));
         console2.log("BLOCKED: selling before the pool exists");
     }
 
@@ -91,7 +92,7 @@ contract VowCreatorAttacksTest is VowForkTest {
         vm.prank(creator);
         vm.expectRevert(VowVault.NotInWindow.selector);
         vault.executeSlice();
-        console2.log("BLOCKED: selling during the 2 minute (48 hour) notice");
+        console2.log("BLOCKED: selling during the 2 minute (24 hour) notice");
     }
 
     // 3. Dump the whole window at once by calling slices back to back.
@@ -103,11 +104,11 @@ contract VowCreatorAttacksTest is VowForkTest {
         vm.warp(_now() + 121);
         vm.prank(creator);
         (uint256 sold,) = vault.executeSlice();
-        assertLe(sold, cap * 2500 / 10_000, "one slice is at most 25% of the window");
+        assertLe(sold, cap * 31 / 300, "even pace: one second plus one gap of a 300 second sale");
         vm.prank(creator);
         vm.expectRevert();
         vault.executeSlice();
-        console2.log("LIMITED: one slice per gap, each at most 25% of the window and 2% price impact; sold", sold / 1e18);
+        console2.log("LIMITED: sold evenly across the window, one piece per gap, each at most 2% price impact; sold", sold / 1e18);
     }
 
     // 4. Announce a second sale in the same period, or one bigger than the cap.
@@ -126,22 +127,16 @@ contract VowCreatorAttacksTest is VowForkTest {
         console2.log("BLOCKED: second sale inside the period and over-cap sales");
     }
 
-    // 5. Use the emergency lane over and over to get around the cap.
-    function test_attack_emergencyLaneToBypassCap() public {
+    // 5. Hold for months, then sell everything saved up in one go.
+    function test_attack_bankAllowanceThenDump() public {
         (, VowVault vault) = _live();
         uint256 cap = vault.normalAllowance();
-        uint256 e = vault.emergencyAllowance();
+        vm.warp(_now() + 10 * 600); // ten periods without announcing
+        assertEq(vault.normalAllowance(), cap, "unannounced allowance does not build up");
         vm.prank(creator);
-        vault.announceEmergency(e, address(0));
-        vm.warp(_now() + 30 + 300); // emergency window over
-        vm.prank(creator);
-        vm.expectRevert();
-        vault.announceEmergency(1, address(0)); // emergency budget used for this emergency period
-        uint256 normalLeft = vault.normalAllowance();
-        assertEq(normalLeft + e, cap, "emergency counts against the next normal window");
-        vm.prank(creator);
-        vault.announceSale(normalLeft, address(0));
-        console2.log("LIMITED: emergency + normal in one period never exceed the cap");
+        vm.expectRevert(abi.encodeWithSelector(VowVault.OverCap.selector, cap * 2, cap));
+        vault.announceSale(cap * 2, address(0));
+        console2.log("BLOCKED: holding does not bank allowance; one period's 10% at most");
     }
 
     // 6. Loosen the cap right away, or past the factory's safe limit.
@@ -153,7 +148,7 @@ contract VowCreatorAttacksTest is VowForkTest {
         vm.expectRevert(VowVault.NotLooser.selector);
         vault.requestLoosenCap(5000);
         vm.prank(creator);
-        vault.requestLoosenCap(500);
+        vault.requestLoosenCap(1000);
         vm.expectRevert();
         vault.applyLoosenCap();
         console2.log("BLOCKED: loosening is public and waits the full delay (30 days real)");
@@ -185,8 +180,9 @@ contract VowCreatorAttacksTest is VowForkTest {
         console2.log("BLOCKED: the lock has no withdraw or transfer function");
     }
 
-    // 9. Crash the price from a hidden wallet, then keep selling into the crash.
-    function test_attack_sellIntoACrash() public {
+    // 9. The price drops after the announcement. There is no floor (markets move), but each piece
+    //    still sells slowly and moves the price at most 2%.
+    function test_noFloor_saleContinuesSlowlyAfterADrop() public {
         (address token, VowVault vault) = _live();
         SimTrader whale = new SimTrader(PM);
         vm.deal(address(whale), 3 ether);
@@ -196,9 +192,14 @@ contract VowCreatorAttacksTest is VowForkTest {
         vault.announceSale(cap, address(0));
         whale.sell(vault.poolKey(), IERC20(token).balanceOf(address(whale)));
         vm.warp(_now() + 121);
-        vm.expectRevert(VowVault.BelowPriceFloor.selector);
-        vault.executeSlice();
-        console2.log("BLOCKED: no plan sales once the price is 10% below the announcement price");
+        uint160 before = _sqrtPrice(vault);
+        vm.prank(keeper);
+        (uint256 sold,) = vault.executeSlice();
+        assertGt(sold, 0, "the sale continues");
+        assertLe(sold, cap * 31 / 300, "still at the even pace");
+        // Selling tokens for ETH lowers the token price: sqrt price (token per ETH) rises at most ~2%.
+        assertLe(uint256(_sqrtPrice(vault)), uint256(before) * 10_200 / 10_000 + 1, "at most 2% move");
+        console2.log("LIMITED: no floor, but the sale stays slow and small after a drop; sold", sold / 1e18);
     }
 
     // 10. Pump the price from a hidden wallet just before each slice to sell more tokens.
@@ -213,7 +214,7 @@ contract VowCreatorAttacksTest is VowForkTest {
         vm.warp(_now() + 121);
         vm.prank(keeper);
         (uint256 sold,) = vault.executeSlice();
-        assertLe(sold, cap * 2500 / 10_000, "slice size never depends on the price");
+        assertLe(sold, cap * 31 / 300, "slice size never depends on the price");
         console2.log("LIMITED: a pump does not raise the slice size cap; sold", sold / 1e18);
     }
 
@@ -275,8 +276,8 @@ contract VowCreatorAttacksTest is VowForkTest {
         console2.log("LIMITED: creator wallet capped at 5% of the auction; other wallets show in the holder list");
     }
 
-    // 14. A window that does not sell out: the rest expires and does not roll over into the next window.
-    function test_attack_unsoldDoesNotRollOver() public {
+    // 14. A window that does not sell out: the announced rest carries over, nothing more.
+    function test_unsoldCarriesOverOnce() public {
         (, VowVault vault) = _live();
         uint256 cap = vault.normalAllowance();
         vm.prank(creator);
@@ -285,15 +286,16 @@ contract VowCreatorAttacksTest is VowForkTest {
         vm.prank(keeper);
         (uint256 sold,) = vault.executeSlice(); // one slice, then the window runs out
         vm.warp(vault.nextNormalAnnounceAt());
-        assertEq(vault.normalAllowance(), cap, "next window is the normal cap, not cap plus leftovers");
+        uint256 next = cap + (cap - sold);
+        assertEq(vault.normalAllowance(), next, "next sale is the normal cap plus the announced leftovers");
         vm.prank(creator);
         vm.expectRevert();
-        vault.announceSale(cap + (cap - sold), address(0));
+        vault.announceSale(next + 1, address(0));
         vm.prank(creator);
-        vault.announceSale(cap, address(0));
-        assertEq(vault.totalExpired(), cap - sold, "unsold part recorded as expired");
-        console2.log("BLOCKED: unsold tokens expire; sold", sold / 1e18);
-        console2.log("   expired", (cap - sold) / 1e18);
+        vault.announceSale(next, address(0));
+        assertEq(vault.carryOver(), 0);
+        console2.log("FAIR: announced but unsold tokens carry over; sold", sold / 1e18);
+        console2.log("   carried over", (cap - sold) / 1e18);
     }
 
     // 13. Over many periods, how much can the creator sell at most?
@@ -309,7 +311,7 @@ contract VowCreatorAttacksTest is VowForkTest {
         }
         uint256 maxPerWindow = vault.creatorShare() * vault.plan().capBps / 10_000;
         assertEq(vault.windowsOpened(), windows);
-        console2.log("LIMITED: at most 5% of the share per period; announced windows", windows);
+        console2.log("LIMITED: at most 10% of the share per period; announced windows", windows);
         console2.log("   max tokens per window", maxPerWindow / 1e18);
     }
 }

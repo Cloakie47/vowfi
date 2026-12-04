@@ -44,9 +44,11 @@ interface ITextResolver {
 /// @notice Holds a creator's token allocation and releases it only through a public selling plan.
 ///         No owner, no admin, no withdraw, no upgrade. Tokens leave only by being sold on the
 ///         Uniswap v4 pool inside an announced window, within the caps below.
+///         Selling plan (v2): the creator announces a sale of up to capBps of their share, at most once
+///         per period. After the notice it is sold evenly across the window, in pieces that can each move
+///         the price at most impactBps. Whatever the market could not absorb carries into the next sale.
 /// @dev The pool is TOKEN/ETH. ETH (address 0) is always currency0, so selling the token is a
-///      oneForZero swap, which moves sqrtPrice up. A price floor on ETH-per-token is therefore a
-///      ceiling on sqrtPrice.
+///      oneForZero swap, which moves sqrtPrice up.
 contract VowVault is ReentrancyGuard, IUnlockCallback {
     using SafeERC20 for IERC20;
     using StateLibrary for IPoolManager;
@@ -56,29 +58,22 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     // ---------------------------------------------------------------- plan
 
     struct Plan {
-        uint16 capBps; // max share of the allocation per normal window (default 500 = 5%)
-        uint16 emergencyBps; // max share of the allocation per emergency period (default 200 = 2%)
-        uint16 floorBps; // max price drop vs announcement before slices stop (default 1000 = 10%)
-        uint16 sliceBps; // max share of a window sold per slice (default 2500 = 25%)
-        uint16 impactBps; // max price move per slice (default 200 = 2%)
+        uint16 capBps; // max share of the creator share per sale (default 1000 = 10%)
+        uint16 impactBps; // max price move per piece (default 200 = 2%)
         uint16 tipBps; // keeper tip, share of ETH proceeds (default 10 = 0.1%)
-        uint32 notice; // seconds between announcement and window start (default 48h)
-        uint32 window; // window length in seconds (default 72h)
-        uint32 period; // min seconds between two normal window openings (default 30 days)
-        uint32 emergencyNotice; // default 6h
-        uint32 emergencyPeriod; // default 90 days
-        uint32 sliceGap; // min seconds between slices (default 1h)
+        uint32 notice; // seconds between announcement and the start of selling (default 24h)
+        uint32 window; // selling window in seconds; the amount is sold evenly across it (default 48h)
+        uint32 period; // min seconds between two announcements (default 7 days)
+        uint32 sliceGap; // min seconds between two pieces (default 1h)
         uint32 loosenDelay; // wait before a looser cap applies (default 30 days)
     }
 
     struct Window {
-        uint128 amount; // max tokens to sell in this window
+        uint128 amount; // tokens to sell in this window
         uint128 sold;
         uint64 start;
         uint64 end;
         uint64 lastSlice;
-        bool emergency;
-        uint160 maxSqrtPriceX96; // price floor, as a sqrtPrice ceiling
         address payTo; // where this window's ETH goes; fixed and public from the announcement
     }
 
@@ -104,17 +99,16 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     bool public poolBound;
     uint256 public lpTokenIdLocked; // the Uniswap v4 position NFT (held by the lock) whose pool the vault sells into
 
-    uint64 public lastNormalOpen; // start of the rolling period
-    uint256 public emergencyDebt; // emergency sales taken off the next normal window
-    uint64 public emergencyPeriodStart;
-    uint256 public emergencyUsed;
+    uint64 public lastNormalOpen; // when the last sale was announced
+    /// Tokens announced in the last sale that the market could not absorb. They are added to what the
+    /// creator may announce next. Allowance the creator never announced does not build up.
+    uint256 public carryOver;
 
     uint16 public pendingCapBps;
     uint64 public pendingCapAt;
 
     uint256 public windowsOpened;
     uint256 public totalSold;
-    uint256 public totalExpired;
     uint256 public totalEthToCreator;
     uint256 public totalBurned; // unsold auction and leftover pool tokens, burned so the vault never holds more than the creator's share
     uint256 public totalEthToTreasury; // Vowfi's fees taken by this vault (raise fee and sale fee)
@@ -139,13 +133,11 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     // ---------------------------------------------------------------- events
 
     event PoolBound(PoolId indexed poolId, address hook);
-    event SaleAnnounced(
-        uint256 indexed windowId, uint256 amount, uint64 start, uint64 end, bool emergency, uint160 maxSqrtPriceX96, address payTo
-    );
+    event SaleAnnounced(uint256 indexed windowId, uint256 amount, uint64 start, uint64 end, address payTo);
     event SliceExecuted(
         uint256 indexed windowId, address indexed keeper, uint256 tokensSold, uint256 ethToCreator, uint256 tip, address payTo
     );
-    event WindowExpired(uint256 indexed windowId, uint256 unsold);
+    event WindowClosed(uint256 indexed windowId, uint256 sold, uint256 carriedOver);
     event CapTightened(uint16 oldBps, uint16 newBps);
     event CapLoosenRequested(uint16 newBps, uint64 effectiveAt);
     event CapLoosened(uint16 oldBps, uint16 newBps);
@@ -166,7 +158,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     error NotInWindow();
     error SliceTooSoon(uint64 nextAt);
     error NothingToSell();
-    error BelowPriceFloor();
+    error NothingSold();
     error NotPoolManager();
     error NotTighter();
     error NotLooser();
@@ -193,9 +185,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         if (
             _creator == address(0) || _allocation == 0 || plan_.capBps == 0 || plan_.capBps > _maxCapBps
                 || _maxCapBps > 10_000
-                || plan_.emergencyBps > plan_.capBps || plan_.floorBps == 0 || plan_.floorBps >= 10_000
-                || plan_.sliceBps == 0 || plan_.sliceBps > 10_000 || plan_.impactBps == 0 || plan_.impactBps >= 10_000
-                || plan_.tipBps > 100 || plan_.window == 0 || plan_.period < plan_.window
+                || plan_.impactBps == 0 || plan_.impactBps >= 10_000 || plan_.tipBps > 100 || plan_.window == 0
+                || plan_.period < uint256(plan_.notice) + plan_.window
         ) revert BadPlan();
         token = _token;
         poolManager = _poolManager;
@@ -224,17 +215,27 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         return _key;
     }
 
-    /// @notice Tokens the creator may announce in the next normal window.
+    /// @notice Tokens the creator may announce in the next sale: the cap plus whatever the last sale
+    ///         could not sell, never more than what is left of the share.
     function normalAllowance() public view returns (uint256) {
-        uint256 cap = creatorShare * _plan.capBps / 10_000;
-        return cap > emergencyDebt ? cap - emergencyDebt : 0;
+        uint256 left = creatorShare - totalSold;
+        uint256 cap = creatorShare * _plan.capBps / 10_000 + _pendingCarry();
+        return cap < left ? cap : left;
     }
 
-    /// @notice Tokens the creator may announce in an emergency right now.
-    function emergencyAllowance() public view returns (uint256) {
-        uint256 cap = creatorShare * _plan.emergencyBps / 10_000;
-        uint256 used = block.timestamp >= uint256(emergencyPeriodStart) + _plan.emergencyPeriod ? 0 : emergencyUsed;
-        return cap > used ? cap - used : 0;
+    /// @dev Unsold tokens of a finished window that has not been closed yet count as carry-over too.
+    function _pendingCarry() internal view returns (uint256) {
+        if (current.end != 0 && block.timestamp >= current.end) return carryOver + current.amount - current.sold;
+        return carryOver;
+    }
+
+    /// @notice Tokens a keeper may sell right now: the even pace across the window, minus what has sold.
+    function sellableNow() public view returns (uint256) {
+        Window memory w = current;
+        if (w.end == 0 || block.timestamp < w.start || block.timestamp >= w.end) return 0;
+        uint256 elapsed = Math.min(block.timestamp - w.start + _plan.sliceGap, uint256(w.end - w.start));
+        uint256 paced = uint256(w.amount) * elapsed / (w.end - w.start);
+        return paced > w.sold ? paced - w.sold : 0;
     }
 
     /// @notice When the next normal window can be announced.
@@ -322,83 +323,54 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         uint256 allowed = normalAllowance();
         if (amount == 0 || amount > allowed) revert OverCap(amount, allowed);
         _closeWindow();
-        emergencyDebt = 0;
+        // The announced amount uses carried-over tokens first; carry not announced now stays for later.
+        carryOver = carryOver > amount ? carryOver - amount : 0;
         lastNormalOpen = uint64(block.timestamp);
-        _open(amount, _plan.notice, false, payTo);
+        _open(amount, payTo);
     }
 
-    /// @notice Announce an emergency sale: shorter notice, small cap, counted against the next window.
-    function announceEmergency(uint256 amount, address payTo) external nonReentrant {
-        if (msg.sender != creator) revert NotCreator();
-        if (!poolBound) revert PoolNotBound();
-        if (windowActive()) revert WindowActive();
-        uint256 allowed = emergencyAllowance();
-        if (amount == 0 || amount > allowed) revert OverCap(amount, allowed);
-        _closeWindow();
-        if (block.timestamp >= uint256(emergencyPeriodStart) + _plan.emergencyPeriod) {
-            emergencyPeriodStart = uint64(block.timestamp);
-            emergencyUsed = 0;
-        }
-        emergencyUsed += amount;
-        emergencyDebt += amount;
-        _open(amount, _plan.emergencyNotice, true, payTo);
-    }
-
-    function _open(uint256 amount, uint32 notice, bool emergency, address payTo) internal {
+    function _open(uint256 amount, address payTo) internal {
         if (payTo == address(0)) payTo = creator;
         if (payTo == address(this) || payTo == address(token) || payTo == address(poolManager)) revert BadPayTo();
-        (uint160 sqrtP,,,) = poolManager.getSlot0(_key.toId());
-        uint160 maxSqrt = _raise(sqrtP, _plan.floorBps);
-        uint64 start = uint64(block.timestamp) + notice;
+        uint64 start = uint64(block.timestamp) + _plan.notice;
         current = Window({
-            amount: uint128(amount),
-            sold: 0,
-            start: start,
-            end: start + _plan.window,
-            lastSlice: 0,
-            emergency: emergency,
-            maxSqrtPriceX96: maxSqrt,
-            payTo: payTo
+            amount: uint128(amount), sold: 0, start: start, end: start + _plan.window, lastSlice: 0, payTo: payTo
         });
         windowsOpened++;
-        emit SaleAnnounced(windowsOpened, amount, start, start + _plan.window, emergency, maxSqrt, payTo);
+        emit SaleAnnounced(windowsOpened, amount, start, start + _plan.window, payTo);
         publish();
     }
 
-    /// @dev Account for whatever the previous window did not sell. Unsold tokens expire for good:
-    ///      they never add to a later allowance.
+    /// @dev Close the finished window. Whatever it did not sell carries into the next sale: nothing announced
+    ///      is ever lost to the creator.
     function _closeWindow() internal {
         if (current.end == 0) return;
         uint256 unsold = current.amount - current.sold;
-        if (unsold > 0) {
-            totalExpired += unsold;
-            emit WindowExpired(windowsOpened, unsold);
-        }
+        carryOver += unsold;
+        emit WindowClosed(windowsOpened, current.sold, unsold);
         delete current;
     }
 
     // ---------------------------------------------------------------- execution
 
-    /// @notice Sell one slice of the current window. Anyone can call; the caller earns the tip.
-    ///         The vault, not the caller, decides the amount and the worst acceptable price.
+    /// @notice Sell the next piece of the current window. Anyone can call; the caller earns the tip.
+    ///         The vault, not the caller, decides the amount (the even pace) and the worst price (at most
+    ///         impactBps below the current price). A piece the pool cannot fully absorb sells what it can;
+    ///         the rest stays for later pieces or carries into the next sale.
     function executeSlice() external nonReentrant returns (uint256 sold, uint256 ethOut) {
         Window memory w = current;
         if (w.end == 0 || block.timestamp < w.start || block.timestamp >= w.end) revert NotInWindow();
         if (w.lastSlice != 0 && block.timestamp < uint256(w.lastSlice) + _plan.sliceGap) {
             revert SliceTooSoon(w.lastSlice + _plan.sliceGap);
         }
-        uint256 remaining = w.amount - w.sold;
-        uint256 slice = Math.min(remaining, uint256(w.amount) * _plan.sliceBps / 10_000);
-        slice = Math.min(slice, token.balanceOf(address(this)));
+        uint256 slice = Math.min(sellableNow(), token.balanceOf(address(this)));
         if (slice == 0) revert NothingToSell();
 
         (uint160 sqrtP,,,) = poolManager.getSlot0(_key.toId());
-        if (sqrtP >= w.maxSqrtPriceX96) revert BelowPriceFloor();
         uint160 limit = _raise(sqrtP, _plan.impactBps);
-        if (limit > w.maxSqrtPriceX96) limit = w.maxSqrtPriceX96;
 
         (sold, ethOut) = abi.decode(poolManager.unlock(abi.encode(slice, limit)), (uint256, uint256));
-        if (sold == 0) revert BelowPriceFloor();
+        if (sold == 0) revert NothingSold();
 
         current.sold = w.sold + uint128(sold);
         current.lastSlice = uint64(block.timestamp);
@@ -441,7 +413,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     /// @notice Lower the cap. Applies immediately.
     function tightenCap(uint16 newBps) external {
         if (msg.sender != creator) revert NotCreator();
-        if (newBps == 0 || newBps >= _plan.capBps || newBps < _plan.emergencyBps) revert NotTighter();
+        if (newBps == 0 || newBps >= _plan.capBps) revert NotTighter();
         emit CapTightened(_plan.capBps, newBps);
         _plan.capBps = newBps;
         if (pendingCapBps != 0 && pendingCapBps <= newBps) pendingCapBps = 0;
@@ -533,9 +505,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
             string.concat(
                 "cap ", uint256(_plan.capBps).toString(), " bps of ", creatorShare.toString(),
                 " per ", uint256(_plan.period).toString(), "s; notice ", uint256(_plan.notice).toString(),
-                "s; floor -", uint256(_plan.floorBps).toString(), " bps; emergency ",
-                uint256(_plan.emergencyBps).toString(), " bps per ", uint256(_plan.emergencyPeriod).toString(), "s; max cap ",
-                uint256(maxCapBps).toString(), " bps"
+                "s; sold evenly over ", uint256(_plan.window).toString(), "s; max move per piece ",
+                uint256(_plan.impactBps).toString(), " bps; max cap ", uint256(maxCapBps).toString(), " bps"
             )
         );
         _publishState();
@@ -549,7 +520,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
             current.end == 0
                 ? "none"
                 : string.concat(
-                    current.emergency ? "emergency " : "sale ", uint256(current.amount).toString(), " from ",
+                    "sale ", uint256(current.amount).toString(), " from ",
                     uint256(current.start).toString(), " to ", uint256(current.end).toString(), " sold ",
                     uint256(current.sold).toString(), " payTo ", Strings.toHexString(current.payTo)
                 )
@@ -557,8 +528,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         _set(
             "vow.record",
             string.concat(
-                "windows ", windowsOpened.toString(), "; sold ", totalSold.toString(), "; expired ",
-                totalExpired.toString(), "; burned ", totalBurned.toString(), "; held ",
+                "windows ", windowsOpened.toString(), "; sold ", totalSold.toString(), "; carried over ",
+                carryOver.toString(), "; burned ", totalBurned.toString(), "; held ",
                 token.balanceOf(address(this)).toString()
             )
         );

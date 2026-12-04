@@ -23,7 +23,7 @@ export const TOOLS = [
     name: "check_token",
     title: "Check a token's safety",
     description:
-      "Use before buying or holding a token, to learn whether its creator can dump on you. Returns a verdict (pass, caution or fail) with plain-language reasons, the selling plan, any announced sale (and how much can sell before the price floor), the Uniswap v4 pool, burned and circulating supply, and the top holders with labels. A token not launched with Vowfi returns fail, because no plan protects it.",
+      "Use before buying or holding a token, to learn whether its creator can dump on you. Returns a verdict (pass, caution or fail) with plain-language reasons, the selling plan, any announced sale (its even pace per hour and what is due now), the Uniswap v4 pool, burned and circulating supply, and the top holders with labels. A token not launched with Vowfi returns fail, because no plan protects it.",
     inputSchema: { type: "object", properties: { token: TOKEN }, required: ["token"] },
     annotations: READ_ONLY,
   },

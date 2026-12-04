@@ -15,25 +15,29 @@ import { dnsDecode } from "./format";
 
 export type Plan = {
   capBps: number;
-  emergencyBps: number;
-  floorBps: number;
-  sliceBps: number;
   impactBps: number;
   tipBps: number;
   notice: number;
   window: number;
   period: number;
-  emergencyNotice: number;
-  emergencyPeriod: number;
   sliceGap: number;
   loosenDelay: number;
 };
 
-type WindowTuple = readonly [bigint, bigint, bigint, bigint, bigint, boolean, bigint, Address];
+type WindowTuple = readonly [bigint, bigint, bigint, bigint, bigint, Address];
 /// `current()` is a public struct getter, so viem returns a tuple. Name its fields.
 export function toWindow(w: WindowTuple) {
-  const [amount, sold, start, end, lastSlice, emergency, maxSqrtPriceX96, payTo] = w;
-  return { amount, sold, start, end, lastSlice, emergency, maxSqrtPriceX96, payTo };
+  const [amount, sold, start, end, lastSlice, payTo] = w;
+  return { amount, sold, start, end, lastSlice, payTo };
+}
+
+/// Tokens the plan allows to have sold by time `now`: the sale runs at an even pace across the window,
+/// one piece per slice gap (same rule as VowVault.sellableNow).
+export function paceAllowed(w: ReturnType<typeof toWindow>, plan: Plan, now: bigint) {
+  if (w.end === 0n || now < w.start) return 0n;
+  const length = w.end - w.start;
+  const elapsed = now - w.start + BigInt(plan.sliceGap);
+  return elapsed >= length ? w.amount : (w.amount * elapsed) / length;
 }
 
 export async function listTokens(c: PublicClient): Promise<Address[]> {
@@ -79,10 +83,10 @@ export async function poolState(c: PublicClient, vault: Address) {
   return { poolId: id, key, sqrtP: BigInt(w0) & ((1n << 160n) - 1n), liquidity: BigInt(w3) & ((1n << 128n) - 1n) };
 }
 
-/// Tokens the vault can sell before the window's price floor stops it, at today's pool depth.
+/// Most tokens one sale piece can sell at today's pool depth while moving the price at most impactBps.
 /// Selling the token raises sqrtPrice; amount1 = L * (sqrtB - sqrtA) / 2^96 for a single full-range position.
-export function sellableBeforeFloor(liquidity: bigint, sqrtP: bigint, maxSqrt: bigint) {
-  if (maxSqrt <= sqrtP) return 0n;
+export function maxPerPiece(liquidity: bigint, sqrtP: bigint, impactBps: number) {
+  const maxSqrt = (sqrtP * BigInt(10_000 + impactBps)) / 10_000n;
   return (liquidity * (maxSqrt - sqrtP)) >> 96n;
 }
 
@@ -197,7 +201,7 @@ export async function loadToken(c: PublicClient, token: Address) {
   const block = await c.getBlock();
   const [
     name, symbol, totalSupply, held, vaultEth, creator, allocation, plan, current, poolBound,
-    totalSold, totalExpired, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
+    totalSold, carryOver, totalEthToCreator, windowsOpened, normalAllowance, sellableNow,
     nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensNameRaw, genuine, totalBurned,
   ] = await Promise.all([
     c.readContract({ address: token, abi: erc20Abi, functionName: "name" }),
@@ -211,11 +215,11 @@ export async function loadToken(c: PublicClient, token: Address) {
     c.readContract({ ...v, functionName: "current" }),
     c.readContract({ ...v, functionName: "poolBound" }),
     c.readContract({ ...v, functionName: "totalSold" }),
-    c.readContract({ ...v, functionName: "totalExpired" }),
+    c.readContract({ ...v, functionName: "carryOver" }),
     c.readContract({ ...v, functionName: "totalEthToCreator" }),
     c.readContract({ ...v, functionName: "windowsOpened" }),
     c.readContract({ ...v, functionName: "normalAllowance" }),
-    c.readContract({ ...v, functionName: "emergencyAllowance" }),
+    c.readContract({ ...v, functionName: "sellableNow" }),
     c.readContract({ ...v, functionName: "nextNormalAnnounceAt" }),
     c.readContract({ ...v, functionName: "maxCapBps" }),
     c.readContract({ ...v, functionName: "pendingCapBps" }),
@@ -282,10 +286,10 @@ export async function loadToken(c: PublicClient, token: Address) {
   const sqrtP = pool?.sqrtP;
 
   // History
-  const [announced, slices, expired] = await Promise.all([
+  const [announced, slices, closed] = await Promise.all([
     c.getContractEvents({ ...v, eventName: "SaleAnnounced", fromBlock: launchBlock }),
     c.getContractEvents({ ...v, eventName: "SliceExecuted", fromBlock: launchBlock }),
-    c.getContractEvents({ ...v, eventName: "WindowExpired", fromBlock: launchBlock }),
+    c.getContractEvents({ ...v, eventName: "WindowClosed", fromBlock: launchBlock }),
   ]);
 
   const ensName = dnsDecode(ensNameRaw);
@@ -295,9 +299,9 @@ export async function loadToken(c: PublicClient, token: Address) {
   return {
     token, vault, launchBlock, limits, upfrontBps, block: { number: block.number, timestamp: block.timestamp },
     name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
-    totalSold, totalExpired, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
+    totalSold, carryOver, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, sellableNow,
     nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine, launchFailed, totalEthToTreasury,
-    auction, sqrtP, pool, fees, history: { announced, slices, expired },
+    auction, sqrtP, pool, fees, history: { announced, slices, closed },
   };
 }
 

@@ -24,11 +24,9 @@ export type PrepareInput = {
 const PLAN_TYPE = {
   type: "tuple",
   components: [
-    { name: "capBps", type: "uint16" }, { name: "emergencyBps", type: "uint16" }, { name: "floorBps", type: "uint16" },
-    { name: "sliceBps", type: "uint16" }, { name: "impactBps", type: "uint16" }, { name: "tipBps", type: "uint16" },
+    { name: "capBps", type: "uint16" }, { name: "impactBps", type: "uint16" }, { name: "tipBps", type: "uint16" },
     { name: "notice", type: "uint32" }, { name: "window", type: "uint32" }, { name: "period", type: "uint32" },
-    { name: "emergencyNotice", type: "uint32" }, { name: "emergencyPeriod", type: "uint32" }, { name: "sliceGap", type: "uint32" },
-    { name: "loosenDelay", type: "uint32" },
+    { name: "sliceGap", type: "uint32" }, { name: "loosenDelay", type: "uint32" },
   ],
 } as const;
 
