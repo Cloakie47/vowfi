@@ -57,3 +57,19 @@ BOLT window: 200000.00000000000000011 tokens, opens 1796373312, closes 179637361
   KEEPER_2 sold a slice, gas 839373, tx 0x8f45545137cd3736b22049a70ed81feaed765ad86d7dc8a895027b7dc6c407ae
   KEEPER_1 refused: The contract function "executeSlice" reverted.
   KEEPER_2 sold a slice, gas 385024, tx 0x73a2252a528253bb72b5fe9fa3e4c973b5988b6f7910c208fed8139de5f8b284
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 sold a slice, gas 385024, tx 0x816d051deb470f09aa1cafd19ee32faeb70a2fae0a0a7e4267935b7ae2fdce46
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 sold a slice, gas 445004, tx 0xb84a5d8d22e52c440b1bf1017b29ee5bf8b8c44923d5bfec3d9986139650b958
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 sold a slice, gas 385056, tx 0x8e48caa26b02cf47c2a6189f061b2e7a4cb4daf760dbf172c01b45617a110599
+  KEEPER_2 sold a slice, gas 405008, tx 0xba5bf7866cf3937bef954dd05d0139b41badc0f8e5fe9c9c69cd15e01a661cef
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 sold a slice, gas 405068, tx 0x64ecb2972a1fb6592256badd050acf459fed067f072f596791251aac59a5a8ea
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.

@@ -102,3 +102,16 @@ Factory `0x40B53639E97E901ED3b4B4fCAf938bc33a67983a`, pool hook `0xe1cFB25Dd17B4
 - Sale fee: keepers sold both 500,000-token windows in slices; each slice paid 2% of its ETH to the treasury. LUNA's vault has paid 0.0044 ETH to Vowfi in total.
 - Over-cap announcements, a stranger's announcement and a sale during the notice period were all refused, as before.
 - `collectFees` burned 5,000 tokens per pool (the 1% fee on the vault's 500,000 sold). No buys happened in this run, so there was no ETH fee to split.
+
+## Eighth deployment, live (December 4, 2026): selling plan v2
+
+Factory `0x2a7100FcAa522f73A6B76F3Dad5F200fc7923e97`, vowfi.eth re-pointed to registry `0xB2D984BFEbf1a163Ff6A7501a983Bd9e55d514a8`. Rules: 10% of the creator share per 7 days, 24 hours notice, sold evenly over 48 hours, at most 2% price move per piece, no price floor, announced leftovers carry over (demo clock: 2 minutes notice, 5 minute sale, 10 minute period). The seventh deployment (creator share scaled by auction sell-through) was never published; that rule is part of this one.
+
+Full agent run (`deployments/live-run-v10.log`), demo tokens NOVA `0x1D29f80507aB03257FB360E06DbE0794133c0301` and FLUX `0xF7E7F7017B1014ec669Cf8DAFf5059B37c407CC6`:
+- NOVA sold out its auction (0.91 ETH raised), so the creator keeps the full 10M share. FLUX sold 40% of its auction, so the creator keeps 4M of 10M and the rest was burned.
+- The over-cap creator bid, the over-cap announcement, the stranger's announcement and the early sale during the notice were all refused.
+- Keepers sold the sales at the even pace: NOVA 980,000 of 1,000,000 (98%), FLUX 344,000 of 400,000 (86%).
+- The unsold parts carried over: NOVA's next sale may be 1,020,000 (1M plus 20k), FLUX's 456,000 (400k plus 56k).
+- Vowfi revenue: the 2% raise fee and 2% sale fee went to the treasury (0.0186 ETH from NOVA, 0.0041 ETH from FLUX).
+
+An earlier attempt with LUNA and BOLT (`deployments/live-run-v9.log`) failed because the bidder test wallets had run out of ETH: no bids met the minimum, so both auctions failed. They remain on the site as real failed launches.
