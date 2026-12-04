@@ -102,9 +102,9 @@ export function llmsFull() {
     "- The plan is part of the creator's signature. Tightening is instant; loosening waits and never passes the factory's safe limit.",
     "- 80 to 98% of the raise seeds a Uniswap v4 pool whose liquidity is locked forever. The creator's up-front share (2 to 20%) is recorded on chain.",
     "- The creator's own wallet may buy at most 5% of its auction. check_token lists the 15 largest holders with labels.",
-    "- Trades pay 1% (selling pays 2% while a creator sale is announced or running). Anyone can collect the fees: 80% of the ETH goes to the creator, 20% to Vowfi, and the token side is burned.
-- Vowfi's other fees, fixed in the contracts: 0.001 ETH per launch, 2% of a successful raise (from the creator's up-front share), 2% of the ETH from each planned creator sale.
-- If an auction fails and no pool is ever created, anyone can burn the whole creator share after a grace period; check_token then returns fail.",
+    "- Trades pay 1% (selling pays 2% while a creator sale is announced or running). Anyone can collect the fees: 80% of the ETH goes to the creator, 20% to Vowfi, and the token side is burned.",
+    "- Vowfi's other fees, fixed in the contracts: 0.001 ETH per launch, 2% of a successful raise (from the creator's up-front share), 2% of the ETH from each planned creator sale.",
+    "- If an auction fails and no pool is ever created, anyone can burn the whole creator share after a grace period; check_token then returns fail.",
     "",
     "# Read it yourself from the chain",
     "",
