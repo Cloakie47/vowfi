@@ -1,0 +1,43 @@
+# Rules proof, 2026-12-04T18:09Z, Ethereum Sepolia. Simulated from the creator's address; nothing sent.
+Vowfi rules proof: nova.vowfi.eth (NOVA)
+  vault 0xbc4c736e3dE93B8e01a22ebE96070B71E9ba3e4B, holding 9,020,000 NOVA for creator 0x020B8A68f6491Bf97F428bb1F4b53bccdC62755B
+  plan: at most 10% per period, 120s notice, sold evenly over 300s, each piece moves the price at most 2%
+  Each attempt below is simulated from the creator's own address on live Sepolia. Nothing is sent.
+
+Attempt 1. Sell everything in the vault at once
+  vault.announceSale(9,020,000 NOVA, creator)  from the creator
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  REJECTED BY THE CONTRACT: OverCap
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  meaning: the plan allows at most 1,020,000 NOVA in this sale, not 9,020,000
+
+Attempt 2. Skip the notice and sell right now
+  vault.executeSlice()  from the creator
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  REJECTED BY THE CONTRACT: NotInWindow
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  meaning: selling is only possible inside an announced sale window, after the notice period
+
+Attempt 3. Loosen the cap past the factory's limit (10%) to 100%
+  vault.requestLoosenCap(10000)  from the creator
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  REJECTED BY THE CONTRACT: NotLooser
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  meaning: a looser cap above the factory's limit is refused (and any loosening waits out the delay)
+
+Attempt 4. Pull the tokens straight out of the vault
+  NOVA.transferFrom(vault, creator, 9,020,000)  from the creator
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  REJECTED BY THE CONTRACT: InsufficientAllowance
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  meaning: the vault never approved anyone to move its tokens; there is no withdraw
+
+Attempt 5. A stranger announces a sale for the creator
+  vault.announceSale(1 token, stranger)  from 0x...dEaD
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  REJECTED BY THE CONTRACT: NotCreator
+  !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+  meaning: only the creator can announce a sale
+
+5 of 5 attempts were rejected by the contracts.
+  The only way out of the vault is an announced sale, sold evenly into the token's own Uniswap pool.

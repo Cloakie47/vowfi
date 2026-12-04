@@ -17,6 +17,7 @@ import { prepareBuy, routerAbi } from "@/lib/buy";
 import { vowLiquidityLockAbi } from "@/lib/abis";
 import { TxStatus } from "./TxStatus";
 import { PlanTable } from "./PlanTable";
+import { rulesProof } from "@/lib/proof";
 
 export function TokenPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
@@ -86,6 +87,7 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
       </dl>
 
       <SafetyCard d={d} />
+      <RulesProof d={d} />
 
       <div className="mt-6 flex gap-5 border-b border-zinc-200 text-sm">
         {([
@@ -168,7 +170,7 @@ function SafetyCard({ d }: { d: TokenData }) {
   return (
     <div className="mt-5 rounded-xl bg-zinc-50 p-4">
       <div className="mb-2.5 flex items-center justify-between">
-        <span className="text-sm font-medium">Safety card</span>
+        <span className="text-sm font-medium">Rules check</span>
         <span className="text-xs text-zinc-500">read from the chain, block {d.block.number.toString()}</span>
       </div>
       <ul className="space-y-1.5">
@@ -199,6 +201,51 @@ function SafetyCard({ d }: { d: TokenData }) {
           </Check>
         )}
         <Check ok="info">Wallets the creator never used here cannot be checked by anyone</Check>
+      </ul>
+    </div>
+  );
+}
+
+/// Live proof: the page asks the chain what happens if the creator tries to break the plan (simulated calls, nothing sent).
+function RulesProof({ d }: { d: TokenData }) {
+  const client = usePublicClient();
+  const q = useQuery({
+    queryKey: ["proof", d.vault, d.block.number.toString()],
+    enabled: !!client,
+    queryFn: () => rulesProof(client!, {
+      vault: d.vault, token: d.token, creator: d.creator, symbol: d.symbol, held: d.held, maxCapBps: Number(d.maxCapBps),
+    }),
+  });
+  const rejected = q.data?.filter((a) => a.result === "rejected").length ?? 0;
+  return (
+    <div className="mt-4 rounded-xl border-2 border-red-200 bg-red-50/40 p-4">
+      <div className="mb-1 flex items-center justify-between">
+        <span className="text-sm font-semibold">What happens if the creator tries to break the plan</span>
+        {q.data && (
+          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${rejected === q.data.length ? "bg-red-600 text-white" : "bg-amber-100 text-amber-800"}`}>
+            {rejected} of {q.data.length} rejected by the contracts
+          </span>
+        )}
+      </div>
+      <p className="mb-3 text-xs text-zinc-500">
+        Each attempt is simulated live from the creator&apos;s own address on Sepolia. Nothing is sent. Run it yourself:{" "}
+        <span className="mono">node scripts/rules-proof.mjs {d.ensName || d.token}</span>
+      </p>
+      {q.isLoading && <p className="text-sm text-zinc-500">Asking the contracts...</p>}
+      {q.error && <p className="text-sm text-zinc-500">Could not reach the chain right now. Try again in a moment.</p>}
+      <ul className="space-y-2">
+        {q.data?.map((a) => (
+          <li key={a.title} className="rounded-lg bg-white p-2.5 text-sm shadow-sm">
+            <div className="flex items-start justify-between gap-3">
+              <span className="font-medium">{a.title}</span>
+              {a.result === "rejected"
+                ? <span className="shrink-0 rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">REJECTED: {a.error}</span>
+                : <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800">ALLOWED</span>}
+            </div>
+            <div className="mono mt-0.5 text-xs text-zinc-400">{a.call}</div>
+            {a.meaning && <div className="mt-1 text-xs text-zinc-700">{a.meaning}</div>}
+          </li>
+        ))}
       </ul>
     </div>
   );
@@ -463,7 +510,7 @@ function BuyPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   }
   return (
     <div className="space-y-3 rounded-xl border border-zinc-200 p-4">
-      <h2 className="text-sm font-semibold">Buy through Uniswap, after the safety check</h2>
+      <h2 className="text-sm font-semibold">Buy through Uniswap, after the Vowfi check</h2>
       <div className="flex flex-wrap items-center gap-2">
         <input className="input w-32" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="ETH" />
         <span className="text-sm text-zinc-500">ETH</span>
@@ -476,7 +523,7 @@ function BuyPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
       </div>
       {plan && (
         <p className="text-sm text-zinc-600">
-          Safety check: <b>{plan.safety.verdict}</b>. {plan.safety.summary}{" "}
+          Vowfi check: <b>{plan.safety.verdict}</b>. {plan.safety.summary}{" "}
           {plan.ok
             ? `At least ${Number(plan.quote.minTokensOut).toLocaleString("en-US", { maximumFractionDigits: 0 })} ${d.symbol} (2% slippage). Quote from Uniswap's V4Quoter on this exact pool; the swap goes through the Uniswap Universal Router.`
             : plan.refused}

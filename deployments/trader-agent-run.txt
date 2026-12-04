@@ -1,14 +1,66 @@
-# Live trader agent run, 2026-12-04T17:48Z, Ethereum Sepolia
-# node scripts/trader-agent.mjs luna.vowfi.eth 0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14 flux.vowfi.eth nova.vowfi.eth
-# MCP endpoint and factory read from vowfi.eth (ENS); buyer is a test wallet
-{"step":"discover","name":"vowfi.eth","mcp":"https://vowfi-five.vercel.app/api/mcp","factory":"0x2a7100FcAa522f73A6B76F3Dad5F200fc7923e97","context":"Vowfi verifier agent (Ethereum Sepolia). Give it a token address or a <label>.vowfi.eth na..."}
-{"step":"check","target":"luna.vowfi.eth","verdict":"fail","codes":["ens_verified","launch_failed","genuine","no_withdraw","vault_share","plan_within_limits","auction","upfront","creator_auction_bids","creator_wallet","unknown_wallets","no_sale"]}
-{"step":"decide","target":"luna.vowfi.eth","decision":"refuse","codes":["launch_failed"],"onchain":{"vowfiVault":"0xEb23cb74e7B82e82F2e5deD4B89401703132107d","creatorShareLeft":"10000000000000000000000000"}}
-{"step":"check","target":"0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14","verdict":"fail","codes":["not_vowfi"]}
-{"step":"decide","target":"0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14","decision":"refuse","codes":["not_vowfi"],"onchain":{"vowfiVault":null}}
-{"step":"check","target":"flux.vowfi.eth","verdict":"caution","codes":["ens_verified","genuine","no_withdraw","vault_share","plan_within_limits","liquidity_locked","vow_hook","fees","upfront","creator_auction_bids","creator_wallet","concentration","unknown_wallets","no_sale"]}
-{"step":"decide","target":"flux.vowfi.eth","decision":"refuse","codes":["concentration"],"onchain":{"vowfiVault":"0x54530a7ee28defcFaeEbA879F3dD3D7f2949ed2d","creatorShareLeft":"3656000000000000000002029"}}
-{"step":"check","target":"nova.vowfi.eth","verdict":"pass","codes":["ens_verified","genuine","no_withdraw","vault_share","plan_within_limits","liquidity_locked","vow_hook","fees","upfront","creator_auction_bids","creator_wallet","unknown_wallets","no_sale"]}
-{"step":"decide","target":"nova.vowfi.eth","decision":"buy","ethIn":"0.001","onchain":{"vowfiVault":"0xbc4c736e3dE93B8e01a22ebE96070B71E9ba3e4B","creatorShareLeft":"9020000000000000000000000"}}
-{"step":"quote","target":"nova.vowfi.eth","tokensOut":"52102.857001063967921521","router":"0x7E4f6c5e954Da5c61B3423D81E2277431Ac043f3"}
-{"step":"bought","target":"nova.vowfi.eth","tx":"0xa510994b6b61c40cd4dcf0f8ee758379bf426a10124fda021f44a4baa5453e18","status":"success","gasUsed":"233804"}
+# Live trader agent run, 2026-12-04T18:09Z, Ethereum Sepolia (test wallet). node scripts/trader-agent.mjs luna.vowfi.eth 0xfFf9...6B14 flux.vowfi.eth nova.vowfi.eth
+Step 1. Find Vowfi through ENS (the agent only knows the name vowfi.eth)
+  agent-endpoint[mcp] = https://vowfi-five.vercel.app/api/mcp
+  vow.factory         = 0x2a7100FcAa522f73A6B76F3Dad5F200fc7923e97
+  agent-context       = Vowfi verifier agent (Ethereum Sepolia). Give it a token address or a <label>.vowfi.eth na...
+  my rules: refuse any Vowfi "fail"; also refuse these warnings: sale_window, concentration; buy 0.001 ETH
+
+==== luna.vowfi.eth ==============================================
+Step 2. Ask Vowfi (check_token): verdict FAIL. Do not rely on this token's plan.
+  FAIL launch_failed: The auction failed and no pool was ever created; the whole creator share was burned. This token cannot be traded on Vowfi.
+  PASS 7 checks: ens_verified, genuine, no_withdraw, vault_share, plan_within_limits, creator_wallet, no_sale
+Step 3. Check it myself on chain: factory.vaultOf(0x14f5...677d) = 0xEb23cb74e7B82e82F2e5deD4B89401703132107d
+  ENS name points to vault 0xEb23...107d: matches the factory
+  creator tokens held by the vault now: 0
+#############################
+##  REFUSE luna.vowfi.eth  ##
+#############################
+  decided by: Vowfi rules (verdict fail)
+  because launch_failed: The auction failed and no pool was ever created; the whole creator share was burned. This token cannot be traded on Vowfi.
+
+==== 0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14 ==================
+Step 2. Ask Vowfi (check_token): verdict FAIL. Not launched with Vowfi: no selling plan protects this token.
+  FAIL not_vowfi: The Vowfi factory has no vault for this token.
+Step 3. Check it myself on chain: factory.vaultOf(0xfFf9...6B14) = no Vowfi vault
+#########################################################
+##  REFUSE 0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14  ##
+#########################################################
+  decided by: Vowfi rules (verdict fail)
+  because not_vowfi: The Vowfi factory has no vault for this token.
+
+==== flux.vowfi.eth ==============================================
+Step 2. Ask Vowfi (check_token): verdict CAUTION. Plan enforced, 1 warning(s) to read.
+  WARN concentration: Largest wallet holds 25.0021% of circulating supply.
+  PASS 10 checks: ens_verified, genuine, no_withdraw, vault_share, plan_within_limits, liquidity_locked, vow_hook, creator_auction_bids, creator_wallet, no_sale
+Step 3. Check it myself on chain: factory.vaultOf(0xf7e7...7cc6) = 0x54530a7ee28defcFaeEbA879F3dD3D7f2949ed2d
+  ENS name points to vault 0x5453...ed2d: matches the factory
+  creator tokens held by the vault now: 3,656,000
+#############################
+##  REFUSE flux.vowfi.eth  ##
+#############################
+  decided by: my own rule (AVOID=sale_window,concentration)
+  because concentration: Largest wallet holds 25.0021% of circulating supply.
+  (Vowfi did not fail this token; it warned. Refusing is this agent's choice.)
+
+==== nova.vowfi.eth ==============================================
+Step 2. Ask Vowfi (check_token): verdict PASS. Creator share is locked in a public selling plan; no warnings.
+  PASS 8 checks: ens_verified, genuine, no_withdraw, vault_share, plan_within_limits, liquidity_locked, vow_hook, no_sale
+Step 3. Check it myself on chain: factory.vaultOf(0x1d29...0301) = 0xbc4c736e3dE93B8e01a22ebE96070B71E9ba3e4B
+  ENS name points to vault 0xbc4c...3e4B: matches the factory
+  creator tokens held by the vault now: 9,020,000
+Step 4. Decision: BUY 0.001 ETH because Vowfi said pass and none of my refuse codes appeared.
+  This checks the rules, not the price: the token can still lose value.
+Step 5. Uniswap quote (V4Quoter, exact Vowfi pool): 51,958 tokens for 0.001 ETH, at least 50,399 after 3% slippage
+  router 0x7E4f6c5e954Da5c61B3423D81E2277431Ac043f3 (Universal Router)
+  sent 0x987a23f6cd55da4bf18cfc21328b0c5d77b9fdacac6411f5b2b1bc9387c5e5ae, waiting...
+#############################
+##  BOUGHT nova.vowfi.eth  ##
+#############################
+  https://sepolia.etherscan.io/tx/0x987a23f6cd55da4bf18cfc21328b0c5d77b9fdacac6411f5b2b1bc9387c5e5ae
+
+Summary
+  token                                          vowfi    decision  decided by / why
+  luna.vowfi.eth                                 fail     REFUSE    Vowfi rules (verdict fail): launch_failed
+  0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14     fail     REFUSE    Vowfi rules (verdict fail): not_vowfi
+  flux.vowfi.eth                                 caution  REFUSE    my own rule (AVOID=sale_window,concentration): concentration
+  nova.vowfi.eth                                 pass     BUY       all checks met my rules: tx 0x987a23f6cd55da4bf18cfc21328b0c5d77b9fdacac6411f5b2b1bc9387c5e5ae
