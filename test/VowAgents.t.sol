@@ -246,14 +246,10 @@ contract VowAgentsTest is VowForkTest {
     function _sweep(L memory l) internal {
         (bool ok,) = l.auction.call(abi.encodeCall(ICCAFull.sweepUnsoldTokens, ()));
         assertFalse(ok, "only the vault (tokens recipient) may sweep");
-        uint256 before = l.vault.totalBurned();
-        l.vault.sweepAuction(l.auction); // anyone can trigger it; the vault burns what arrives
-        console2.log("  unsold auction tokens swept and burned", (l.vault.totalBurned() - before) / 1e18);
-        console2.log("  tokens still in auction after claims", IERC20(l.token).balanceOf(l.auction) / 1e18);
+        // The vault sweeps the unsold tokens itself when the pool is bound (see _migrate).
     }
 
     function _migrate(L memory l) internal {
-        _sweep(l);
         uint256 g = gasleft();
         ILBPStrategy(LBP_STRATEGY).migrate(l.auction);
         console2.log("  gas migrate", g - gasleft());
@@ -262,8 +258,10 @@ contract VowAgentsTest is VowForkTest {
         console2.log("  gas bindPool", g - gasleft());
         console2.log("  burned at bind (unsold + leftover)", l.vault.totalBurned() / 1e18);
         uint256 vaultTokens = IERC20(l.token).balanceOf(address(l.vault));
+        console2.log("  auction unsold", l.vault.auctionUnsold() / 1e18, "creator share kept", l.vault.creatorShare() / 1e18);
         console2.log("  vault tokens after migrate", vaultTokens / 1e18, "allocation", l.vault.allocation() / 1e18);
-        assertEq(vaultTokens, l.vault.allocation(), "vault holds exactly the creator share");
+        assertEq(vaultTokens, l.vault.creatorShare(), "vault holds exactly the creator share");
+        assertLe(l.vault.creatorShare(), l.vault.allocation());
         console2.log("  vault ETH (creator up-front share) wei", address(l.vault).balance);
         console2.log("  pool tokens per ETH", _tokensPerEth(_price(l)));
         console2.log("  pool liquidity", PM.getLiquidity(l.vault.poolKey().toId()));

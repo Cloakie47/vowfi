@@ -430,15 +430,11 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
           ))}
         </div>
       )}
-      {ended && a.held > 0n && (a.graduated ? d.poolBound : true) && (
-        <div className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="text-zinc-500">{tokens(a.held, 0)} {d.symbol} still in the auction (unsold or unclaimed).</span>
-          <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Burn unsold", {
-            address: d.vault, abi: vowVaultAbi, functionName: "sweepAuction", args: [a.address],
-          })}>
-            Burn unsold tokens
-          </button>
-        </div>
+      {ended && a.held > 0n && (
+        <p className="text-sm text-zinc-500">
+          {tokens(a.held, 0)} {d.symbol} still in the auction (unsold or unclaimed). Unsold tokens are burned when the pool is
+          bound, and the creator keeps only the same share of their allocation as the share of the auction that sold.
+        </p>
       )}
       <TxStatus s={tx} />
     </div>

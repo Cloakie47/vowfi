@@ -94,4 +94,29 @@ contract VowRevenueTest is VowForkTest {
         vm.expectRevert(VowVault.AlreadyBound.selector);
         vault.closeFailedLaunch();
     }
+
+    function test_creatorShare_scalesWithTheShareOfTheAuctionThatSold() public {
+        (address token, VowVault vault, address auction, uint64 endBlock) = _launch();
+        assertEq(factory.auctionOf(token), auction, "factory recorded the real auction");
+        assertEq(vault.creatorShare(), vault.allocation(), "full share until the pool is bound");
+        _runAuctionAndMigrate(auction, endBlock);
+        _bind(vault);
+
+        uint256 supply = IAuctionTotal(auction).totalSupply();
+        uint256 unsold = vault.auctionUnsold();
+        assertGt(unsold, 0, "this auction did not sell out");
+        uint256 expected = vault.allocation() * (supply - unsold) / supply;
+        assertEq(vault.creatorShare(), expected, "creator keeps the same fraction that sold");
+        assertLt(vault.creatorShare(), vault.allocation());
+        assertEq(IERC20(token).balanceOf(address(vault)), expected, "the rest of the share was burned");
+        assertEq(vault.normalAllowance(), expected * vault.plan().capBps / 10_000, "limits use the new share");
+
+        // Nobody else can sweep the auction: only the vault is its tokens recipient.
+        (bool ok,) = auction.call(abi.encodeWithSignature("sweepUnsoldTokens()"));
+        assertFalse(ok);
+    }
+}
+
+interface IAuctionTotal {
+    function totalSupply() external view returns (uint128);
 }

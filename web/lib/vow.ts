@@ -165,7 +165,7 @@ export async function loadSummary(c: PublicClient, token: Address, now: bigint) 
     c.readContract({ ...v, functionName: "poolBound" }),
     c.readContract({ ...v, functionName: "totalSold" }),
     c.readContract({ ...v, functionName: "ensName" }),
-    c.readContract({ ...v, functionName: "allocation" }),
+    c.readContract({ ...v, functionName: "creatorShare" }).catch(() => c.readContract({ ...v, functionName: "allocation" })),
     c.readContract({ ...v, functionName: "plan" }),
     c.readContract({ ...v, functionName: "creator" }),
   ]);
@@ -206,7 +206,7 @@ export async function loadToken(c: PublicClient, token: Address) {
     c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [vault] }),
     c.getBalance({ address: vault }),
     c.readContract({ ...v, functionName: "creator" }),
-    c.readContract({ ...v, functionName: "allocation" }),
+    c.readContract({ ...v, functionName: "creatorShare" }).catch(() => c.readContract({ ...v, functionName: "allocation" })),
     c.readContract({ ...v, functionName: "plan" }),
     c.readContract({ ...v, functionName: "current" }),
     c.readContract({ ...v, functionName: "poolBound" }),
