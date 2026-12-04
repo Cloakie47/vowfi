@@ -498,12 +498,13 @@ function PoolPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   return (
     <div className="flex flex-wrap items-center gap-6 rounded-xl border border-zinc-200 p-4">
       <Stat label="Pool price" value={p ? `${p.toPrecision(3)} ETH` : "-"} />
-      <Stat label="Pool" value={f?.hooked ? "Uniswap v4 with VowHook, liquidity locked" : "Uniswap v4, 0.3% fee, liquidity locked"} />
-      {f?.hooked && <Stat label="Fee now" value={`buy 0.3%, sell ${f.sellFeeBps / 100}%`} />}
+      <Stat label="Pool" value={f?.hooked ? "Uniswap v4 with VowHook, liquidity locked" : "Uniswap v4, liquidity locked"} />
+      {f?.hooked && <Stat label="Fee now" value={`buy ${f.buyFeeBps / 100}%, sell ${f.sellFeeBps / 100}%`} />}
       {f && (
         <div className="w-full space-y-2 rounded-lg bg-zinc-50 p-3 text-sm">
           <div className="flex flex-wrap items-center gap-6">
             <Stat label="Fees paid to the creator" value={eth(f.ethToCreator)} />
+            <Stat label="Fees paid to Vowfi" value={eth(f.ethToTreasury)} />
             <Stat label="Fee tokens burned" value={tokens(f.tokensBurned)} />
             <button className="btn-ghost ml-auto" disabled={tx.busy} onClick={() => tx.send("Collect fees", {
               address: DEP!.liquidityLock, abi: vowLiquidityLockAbi, functionName: "collectFees", args: [f.lpTokenId],
@@ -512,9 +513,9 @@ function PoolPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
             </button>
           </div>
           <p className="text-xs text-zinc-500">
-            The pool&apos;s liquidity can never move. Its trading fees can: anyone can collect them; the ETH goes to the creator,
-            so creators earn from trading instead of selling, and the token side is burned. Selling pays 1% instead of 0.3%
-            while a creator sale is announced or running, so selling just ahead of a known sale costs more.
+            The pool&apos;s liquidity can never move. Its trading fees can: anyone can collect them; 80% of the ETH goes to the creator
+            and 20% to Vowfi, so creators earn from trading instead of selling, and the token side is burned. Selling pays 2% instead
+            of 1% while a creator sale is announced or running, so selling just ahead of a known sale costs more.
           </p>
           <TxStatus s={tx} />
         </div>

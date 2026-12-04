@@ -40,7 +40,7 @@ contract VowHookFeesTest is VowForkTest {
         assertEq(address(k.hooks), address(hook), "Vowfi pool uses VowHook");
         (SimTrader t,) = _trader(k, 1 ether);
         uint256 tokens = IERC20(token).balanceOf(address(t)) / 4;
-        assertEq(hook.feeFor(address(t), k, false), 3000, "0.3% when no sale is announced");
+        assertEq(hook.feeFor(address(t), k, false), 10_000, "1% when no sale is announced");
 
         uint256 snap = vm.snapshotState();
         uint256 ethNoSale = t.sell(k, tokens);
@@ -49,18 +49,18 @@ contract VowHookFeesTest is VowForkTest {
         uint256 cap = vault.normalAllowance();
         vm.prank(creator);
         vault.announceSale(cap, address(0));
-        assertEq(hook.feeFor(address(t), k, false), 10_000, "1% for other sellers once a sale is announced");
-        assertEq(hook.feeFor(address(t), k, true), 3000, "buys stay at 0.3%");
-        assertEq(hook.feeFor(address(vault), k, false), 3000, "the vault's own slices stay at 0.3%");
+        assertEq(hook.feeFor(address(t), k, false), 20_000, "2% for other sellers once a sale is announced");
+        assertEq(hook.feeFor(address(t), k, true), 10_000, "buys stay at 1%");
+        assertEq(hook.feeFor(address(vault), k, false), 10_000, "the vault's own slices stay at 1%");
         uint256 ethDuringSale = t.sell(k, tokens);
         console2.log("sell before the announcement, ETH out (1e-9):", ethNoSale / 1e9);
         console2.log("same sell after the announcement, ETH out (1e-9):", ethDuringSale / 1e9);
-        assertLt(ethDuringSale, ethNoSale * 9960 / 10_000, "at least 0.4% less ETH out (0.7% more fee, softened by price impact)");
+        assertLt(ethDuringSale, ethNoSale * 9960 / 10_000, "at least 0.4% less ETH out (1% more fee, softened by price impact)");
 
-        // The window ends: back to 0.3%.
+        // The window ends: back to 1%.
         (,,, uint64 end,,,,) = vault.current();
         vm.warp(end + 1);
-        assertEq(hook.feeFor(address(t), k, false), 3000, "0.3% again after the window");
+        assertEq(hook.feeFor(address(t), k, false), 10_000, "1% again after the window");
     }
 
     function test_lock_collectFeesPaysCreatorAndBurnsTokenSide() public {
@@ -72,15 +72,20 @@ contract VowHookFeesTest is VowForkTest {
         t.sell(k, got / 2);
 
         uint256 creatorBefore = creator.balance;
+        uint256 treasuryBefore = treasury.balance;
         uint256 burnBefore = IERC20(token).balanceOf(BURN);
         vm.prank(makeAddr("anyone"));
         (uint256 eth, uint256 tokens) = lock.collectFees(id);
         console2.log("fees collected: ETH (1e-9) to creator", eth / 1e9, "tokens burned", tokens / 1e18);
         assertGt(eth, 0, "buy fees in ETH");
         assertGt(tokens, 0, "sell fees in tokens");
-        assertEq(creator.balance - creatorBefore, eth, "ETH fees go to the creator");
+        uint256 toTreasury = eth * lock.PROTOCOL_FEE_BPS() / 10_000;
+        assertEq(lock.PROTOCOL_FEE_BPS(), 2000, "Vowfi takes 20%");
+        assertEq(treasury.balance - treasuryBefore, toTreasury, "20% of the ETH fees go to the treasury");
+        assertEq(creator.balance - creatorBefore, eth - toTreasury, "80% of the ETH fees go to the creator");
+        assertEq(lock.ethFeesToTreasury(token), toTreasury);
         assertEq(IERC20(token).balanceOf(BURN) - burnBefore, tokens, "token fees are burned");
-        assertEq(lock.ethFeesPaid(token), eth);
+        assertEq(lock.ethFeesPaid(token), eth - toTreasury);
         assertEq(IPosLiq(POSITION_MANAGER).getPositionLiquidity(id), liqBefore, "liquidity untouched");
 
         (uint256 eth2,) = lock.collectFees(id);

@@ -91,7 +91,7 @@ contract DemoLaunch is Script {
             lbpConfig: abi.encode(mp, abi.encode(ap)),
             deadline: block.timestamp + 1 hours
         });
-        factory.launch(p, "");
+        factory.launch{value: factory.LAUNCH_FEE()}(p, "");
         vm.stopBroadcast();
         console.log("token", token);
         console.log("vault", vault);

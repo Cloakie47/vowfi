@@ -141,11 +141,12 @@ contract VowAgentsTest is VowForkTest {
             (uint8 v, bytes32 r, bytes32 s) = vm.sign(pk, factory.launchDigest(p, factory.nonces(who)));
             sig = abi.encodePacked(r, s, v);
         } else {
+            vm.deal(who, who.balance + 0.001 ether);
             vm.prank(who);
         }
         vm.recordLogs();
         uint256 g = gasleft();
-        (, address vault) = factory.launch(p, sig);
+        (, address vault) = factory.launch{value: 0.001 ether}(p, sig);
         console2.log("  gas launch", name, g - gasleft());
         l.vault = VowVault(payable(vault));
         l.auction = _findAuction(l.token);
@@ -389,8 +390,10 @@ contract VowAgentsTest is VowForkTest {
         console2.log("  failed auction bindPool succeeded?", ok);
         _sweep(c);
         console2.log("  failed auction burned", c.vault.totalBurned() / 1e18);
-        c.vault.releaseProceeds();
-        console2.log("  failed auction: creator ETH", carol.balance, "vault tokens", IERC20(c.token).balanceOf(address(c.vault)) / 1e18);
+        vm.roll(factory.failAfterBlock(c.token) + 1);
+        c.vault.closeFailedLaunch();
+        assertEq(IERC20(c.token).balanceOf(address(c.vault)), 0, "failed launch: creator share burned");
+        console2.log("  failed auction closed: creator ETH", carol.balance, "vault tokens", IERC20(c.token).balanceOf(address(c.vault)) / 1e18);
 
         console2.log("== 6. Trader agents check, then buy");
         SimTrader[4] memory traders;

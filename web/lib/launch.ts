@@ -63,7 +63,7 @@ export function buildLbpConfig(o: {
   blocks: number;
   floorEthPerToken: number;
   minRaiseWei: bigint;
-  upfrontBps: number; // share of the raise the creator gets at once (0 to 2000); the rest seeds the pool
+  upfrontBps: number; // share of the raise the creator gets at once (200 to 2000; Vowfi's 2% raise fee comes out of it); the rest seeds the pool
 }): Hex {
   const dep = DEP!;
   const endBlock = o.startBlock + BigInt(o.blocks);

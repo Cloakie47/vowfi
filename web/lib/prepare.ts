@@ -17,7 +17,7 @@ export type PrepareInput = {
   auctionBlocks?: number; // must divide 10,000,000; default 100
   floorEthPerToken?: number; // default 1e-8
   minRaiseEth?: string; // default 0.01
-  upfrontPct?: number; // 0 to 20, default 10
+  upfrontPct?: number; // 2 to 20, default 10 (Vowfi's 2% raise fee comes out of it)
   plan?: Partial<Plan>; // stricter than the limits; missing fields use the limits
 };
 
@@ -49,7 +49,7 @@ export async function prepareLaunch(c: PublicClient, i: PrepareInput) {
   const blocks = i.auctionBlocks ?? 100;
   if (10_000_000 % blocks !== 0) throw new Error("auctionBlocks must divide 10,000,000 (e.g. 50, 100, 250, 500, 1000)");
   const upfrontBps = Math.round((i.upfrontPct ?? 10) * 100);
-  if (upfrontBps < 0 || upfrontBps > 2000) throw new Error("upfrontPct must be 0 to 20");
+  if (upfrontBps < 200 || upfrontBps > 2000) throw new Error("upfrontPct must be 2 to 20");
 
   const token = await c.readContract({ address: f, abi: vowFactoryAbi, functionName: "predictToken", args: [i.name, i.symbol] });
   const vault = await c.readContract({
@@ -69,12 +69,14 @@ export async function prepareLaunch(c: PublicClient, i: PrepareInput) {
   };
   const nonce = await c.readContract({ address: f, abi: vowFactoryAbi, functionName: "nonces", args: [i.creator] });
   const data = encodeFunctionData({ abi: vowFactoryAbi, functionName: "launch", args: [params, "0x"] });
+  const launchFee = await c.readContract({ address: f, abi: vowFactoryAbi, functionName: "LAUNCH_FEE" }).catch(() => 0n);
 
   const json = (v: unknown) => JSON.parse(JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x)));
   return {
     token, vault, startBlock: Number(startBlock), endBlock: Number(startBlock) + blocks, expiresAt: Number(deadline),
     note: "Send `tx` from the creator wallet within 30 minutes and before startBlock, or sign `typedData` and give the signature with `params` to any relayer.",
-    tx: { chainId: 11155111, to: f, data, value: "0" },
+    tx: { chainId: 11155111, to: f, data, value: launchFee.toString() },
+    launchFeeWei: launchFee.toString(),
     params: json(params),
     typedData: json({
       domain: { name: "Vowfi", version: "1", chainId: 11155111, verifyingContract: f },

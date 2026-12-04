@@ -103,8 +103,9 @@ export function LaunchForm() {
       floorEthPerToken: Number(floor), minRaiseWei: parseEther(minRaise || "0"),
       upfrontBps: upfront * 100,
     });
+    const launchFee = await c.readContract({ address: DEP!.factory, abi: vowFactoryAbi, functionName: "LAUNCH_FEE" }).catch(() => 0n);
     const ok = await tx.send("Launch", {
-      address: DEP!.factory, abi: vowFactoryAbi, functionName: "launch",
+      address: DEP!.factory, abi: vowFactoryAbi, functionName: "launch", value: launchFee,
       args: [
         {
           name, symbol, totalSupply, creatorBps, creator: address, label: cleanLabel,
@@ -156,7 +157,7 @@ export function LaunchForm() {
         <Field label="Floor price (ETH per token)"><input className="input" value={floor} onChange={(e) => setFloor(e.target.value)} /></Field>
         <Field label="Minimum raise (ETH)"><input className="input" value={minRaise} onChange={(e) => setMinRaise(e.target.value)} /></Field>
         <Field label={`Creator gets ${upfront}% of the raise at once, ${100 - upfront}% seeds the pool`}>
-          <input type="range" min={0} max={20} value={upfront} onChange={(e) => setUpfront(Number(e.target.value))} className="w-full accent-blue-600" />
+          <input type="range" min={2} max={20} value={upfront} onChange={(e) => setUpfront(Number(e.target.value))} className="w-full accent-blue-600" />
         </Field>
         <p className="text-xs text-zinc-500 md:col-span-3">
           {(() => {

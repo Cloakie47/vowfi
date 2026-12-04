@@ -8,7 +8,7 @@ import {
   zeroAddress,
 } from "viem";
 import { namehash } from "viem/ens";
-import { vowFactoryAbi, vowVaultAbi, vowEnsAbi, vowLiquidityLockAbi } from "./abis";
+import { vowFactoryAbi, vowVaultAbi, vowEnsAbi, vowLiquidityLockAbi, vowHookAbi } from "./abis";
 import { ccaAbi, erc20Abi, poolManagerAbi, positionManagerAbi, resolverAbi } from "./abis-extra";
 import { DEP } from "./config";
 import { dnsDecode } from "./format";
@@ -224,6 +224,11 @@ export async function loadToken(c: PublicClient, token: Address) {
     c.readContract({ address: f, abi: vowFactoryAbi, functionName: "isGenuine", args: [token, vault] }),
     c.readContract({ ...v, functionName: "totalBurned" }),
   ]);
+  // Added in the sixth deployment; older vaults have neither.
+  const [launchFailed, totalEthToTreasury] = await Promise.all([
+    c.readContract({ ...v, functionName: "launchFailed" }).catch(() => false),
+    c.readContract({ ...v, functionName: "totalEthToTreasury" }).catch(() => 0n),
+  ]);
   const creatorHeld = await c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [creator] });
 
   // The auction
@@ -254,17 +259,25 @@ export async function loadToken(c: PublicClient, token: Address) {
 
   const pool = poolBound ? await poolState(c, vault) : undefined;
   // Trading fees: VowHook sets them per swap; the lock collects them (ETH to the creator, tokens burned).
-  let fees: { lpTokenId: bigint; ethToCreator: bigint; tokensBurned: bigint; hooked: boolean; sellFeeBps: number; buyFeeBps: number } | undefined;
+  let fees: {
+    lpTokenId: bigint; ethToCreator: bigint; ethToTreasury: bigint; tokensBurned: bigint; hooked: boolean; sellFeeBps: number; buyFeeBps: number;
+  } | undefined;
   if (pool) {
     const lock = { address: DEP!.liquidityLock, abi: vowLiquidityLockAbi } as const;
-    const [lpTokenId, ethToCreator, tokensBurned, active] = await Promise.all([
+    const hook = { address: DEP!.poolHook, abi: vowHookAbi } as const;
+    const [lpTokenId, ethToCreator, tokensBurned, active, baseFee, windowFee, ethToTreasury] = await Promise.all([
       c.readContract({ ...v, functionName: "lpTokenIdLocked" }),
       c.readContract({ ...lock, functionName: "ethFeesPaid", args: [token] }).catch(() => 0n),
       c.readContract({ ...lock, functionName: "tokenFeesBurned", args: [token] }).catch(() => 0n),
       c.readContract({ ...v, functionName: "windowActive" }),
+      c.readContract({ ...hook, functionName: "BASE_FEE" }),
+      c.readContract({ ...hook, functionName: "WINDOW_SELL_FEE" }),
+      c.readContract({ ...lock, functionName: "ethFeesToTreasury", args: [token] }).catch(() => 0n),
     ]);
     const hooked = pool.key.hooks.toLowerCase() === DEP!.poolHook?.toLowerCase();
-    fees = { lpTokenId, ethToCreator, tokensBurned, hooked, buyFeeBps: 30, sellFeeBps: hooked && active ? 100 : 30 };
+    // Hook fees are in hundredths of a basis point (10000 = 1%).
+    const base = Number(baseFee) / 100, win = Number(windowFee) / 100;
+    fees = { lpTokenId, ethToCreator, ethToTreasury, tokensBurned, hooked, buyFeeBps: base, sellFeeBps: hooked && active ? win : base };
   }
   const sqrtP = pool?.sqrtP;
 
@@ -283,7 +296,7 @@ export async function loadToken(c: PublicClient, token: Address) {
     token, vault, launchBlock, limits, upfrontBps, block: { number: block.number, timestamp: block.timestamp },
     name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
     totalSold, totalExpired, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, emergencyAllowance,
-    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine,
+    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine, launchFailed, totalEthToTreasury,
     auction, sqrtP, pool, fees, history: { announced, slices, expired },
   };
 }

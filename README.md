@@ -9,9 +9,23 @@ Live demo (Ethereum Sepolia testnet): https://vowfi-five.vercel.app
 A creator, human or AI agent, launches a token through Uniswap's Continuous Clearing Auction. In the same transaction:
 
 - The creator's share (for example 10%) is minted straight into a **vault with no owner**. It can only be sold under a public plan: at most 5% per window, announced ahead, sold in small slices, with a price floor. Unsold tokens expire.
-- The rest goes to the auction. 80 to 100% of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever; the creator picks how much (0 to 20%) they take up front, and the page shows it.
-- The pool runs **VowHook**, our Uniswap v4 hook. Only Uniswap's launcher can create a Vowfi pool. Buys pay 0.3%. Selling pays 1% while the creator has a sale announced or running, so selling just ahead of a known sale costs more.
-- The pool's **trading fees** can be collected by anyone: the ETH goes to the creator, so creators can earn from trading instead of selling, and the token side is burned. The liquidity itself never moves.
+- The rest goes to the auction. 80 to 100% of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever; the creator picks how much (2 to 20%) they take up front, and the page shows it.
+- The pool runs **VowHook**, our Uniswap v4 hook. Only Uniswap's launcher can create a Vowfi pool. Trades pay 1%. Selling pays 2% while the creator has a sale announced or running, so selling just ahead of a known sale costs more.
+- The pool's **trading fees** can be collected by anyone: 80% of the ETH goes to the creator and 20% to Vowfi, so creators can earn from trading instead of selling, and the token side is burned. The liquidity itself never moves.
+- If an auction fails and no pool is ever created, anyone can burn the whole creator share after a grace period, so a failed launch never leaves tokens behind.
+
+## How Vowfi earns
+
+Vowfi earns when tokens trade and when creators cash out. Every fee is a constant in the contracts, so nobody can change it after deployment, and no fee is ever taken from the creator's locked tokens.
+
+| Fee | Amount | Where in the code |
+|---|---|---|
+| Trading | 1% per trade (2% for sells during an announced sale): 80% of the ETH side to the creator, 20% to Vowfi | `VowHook`, `VowLiquidityLock.PROTOCOL_FEE_BPS` |
+| Raise | 2% of a successful raise, from the creator's up-front share; nothing if the auction fails | `VowVault.RAISE_FEE_BPS` |
+| Creator sales | 2% of the ETH from each planned sale | `VowVault.SALE_FEE_BPS` |
+| Launch | 0.001 ETH | `VowFactory.LAUNCH_FEE` |
+
+The creator's share stays free and locked: Vowfi earns from it every time the creator sells under the plan, instead of charging for it up front.
 - Unsold auction tokens and leftover pool tokens are **burned**, so the vault never holds more than the creator's share.
 - The token gets an **ENS name** such as `luna.vowfi.eth`. Its `vow.*` records can only be written by the vault, so any agent can read the plan from the name.
 

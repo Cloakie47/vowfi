@@ -62,6 +62,11 @@ contract VowFactory is EIP712, ReentrancyGuard {
 
     uint16 public constant MAX_CREATOR_BPS = 2000;
     uint24 public constant MIN_LP_RATE = 8_000_000; // at least 80% of the raise goes into pool liquidity
+    /// At most 98% of the raise goes into the pool: the creator's up-front share (2 to 20%) carries
+    /// Vowfi's raise fee of 2% of the raise.
+    uint24 public constant MAX_LP_RATE = 9_800_000;
+    /// Paid with every launch, to the Vowfi treasury. Fixed in the code.
+    uint256 public constant LAUNCH_FEE = 0.001 ether;
     /// The creator's own wallet may buy at most this share of the auction supply (it is an open market;
     /// other wallets cannot be told apart, so the holder list shows everyone instead).
     uint16 public constant CREATOR_BID_BPS = 500;
@@ -75,6 +80,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
     address public immutable liquidityLock;
     address public immutable positionManager; // Uniswap v4 PositionManager; vaults check the locked LP NFT here
     VowEns public immutable ens; // may be zero
+    address public immutable treasury; // receives Vowfi's fees; it has no power over any vault or pool
+    uint64 public immutable failGraceBlocks; // blocks after the auction's claim block before a launch with no pool counts as failed
 
     /// @dev The loosest plan a creator may choose. Each field of a creator's plan must be at least
     ///      this strict (lower shares, longer waits). Also the suggested default.
@@ -86,6 +93,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
     mapping(address token => uint256) public launchBlock; // lets apps find the auction in that block's logs
     /// Most of the raise the creator can receive up front (10000 - lowest LP rate), in bps of the raise.
     mapping(address token => uint16) public upfrontBps;
+    /// After this block, a launch whose vault never bound a pool can be closed as failed (see VowVault.closeFailedLaunch).
+    mapping(address token => uint256) public failAfterBlock;
     /// ETH the creator's wallet has bid, per auction (keyed by the calling auction).
     mapping(address auction => uint256) public creatorBidWei;
     address[] public allTokens;
@@ -100,6 +109,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
     error BadConfig(string field);
     error PlanTooLoose(string field);
     error CreatorBidCap(uint256 bidWei, uint256 maxWei);
+    error WrongLaunchFee(uint256 sent, uint256 fee);
+    error FeeTransferFailed();
 
     constructor(
         ILiquidityLauncher _launcher,
@@ -111,8 +122,13 @@ contract VowFactory is EIP712, ReentrancyGuard {
         address _positionManager,
         address _poolHook,
         VowEns _ens,
+        address _treasury,
+        uint64 _failGraceBlocks,
         VowVault.Plan memory plan_
     ) EIP712("Vowfi", "1") {
+        if (_treasury == address(0) || _failGraceBlocks == 0) revert BadParams();
+        treasury = _treasury;
+        failGraceBlocks = _failGraceBlocks;
         launcher = _launcher;
         tokenFactory = _tokenFactory;
         tokenSplitter = _tokenSplitter;
@@ -203,12 +219,15 @@ contract VowFactory is EIP712, ReentrancyGuard {
     // ---------------------------------------------------------------- launch
 
     /// @notice Launch a token. A relayer (for example the social-post bot) can call this with the
-    ///         creator's signature; the creator can also call it directly without one.
+    ///         creator's signature; the creator can also call it directly without one. Whoever sends it
+    ///         pays LAUNCH_FEE.
     function launch(LaunchParams calldata p, bytes calldata creatorSig)
         external
+        payable
         nonReentrant
         returns (address token, address vault)
     {
+        if (msg.value != LAUNCH_FEE) revert WrongLaunchFee(msg.value, LAUNCH_FEE);
         if (block.timestamp > p.deadline) revert Expired();
         if (
             p.creator == address(0) || p.totalSupply == 0 || p.creatorBps == 0 || p.creatorBps > MAX_CREATOR_BPS
@@ -273,6 +292,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
 
         if (IERC20(token).balanceOf(vault) != allocation) revert BadConfig("allocation");
         upfrontBps[token] = _upfrontBps(mp);
+        failAfterBlock[token] = uint256(abi.decode(initParams, (AuctionParameters)).claimBlock) + failGraceBlocks;
 
         vaultOf[token] = vault;
         tokenOf[vault] = token;
@@ -283,6 +303,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
             VowVault(payable(vault)).publish();
         }
         emit Launched(token, vault, p.creator, p.totalSupply, allocation, p.label);
+        (bool ok,) = treasury.call{value: msg.value}("");
+        if (!ok) revert FeeTransferFailed();
     }
 
     function _ensFor(string calldata label) internal view returns (ITextResolver, bytes memory) {
@@ -312,7 +334,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
             abi.decode(mp.lpAllocationSchedule, (LiquidityAllocationBracket[]));
         if (brackets.length == 0) revert BadConfig("lp schedule");
         for (uint256 i; i < brackets.length; i++) {
-            if (brackets[i].rate < MIN_LP_RATE || brackets[i].rate > 10_000_000) revert BadConfig("lp rate");
+            if (brackets[i].rate < MIN_LP_RATE || brackets[i].rate > MAX_LP_RATE) revert BadConfig("lp rate");
         }
 
         AuctionParameters memory ap = abi.decode(initParams, (AuctionParameters));

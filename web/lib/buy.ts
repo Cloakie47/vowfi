@@ -86,8 +86,8 @@ export async function prepareBuy(c: PublicClient, i: BuyInput) {
     quote: {
       ethIn: formatEther(ethIn), tokensOut: formatEther(amountOut), minTokensOut: formatEther(minOut), slippagePct,
       ethPerToken: amountOut > 0n ? Number(formatEther(ethIn)) / Number(formatEther(amountOut)) : null,
-      buyFee: "0.3%",
-      sellFeeNote: "Selling pays 0.3%, or 1% while the creator has a sale announced or running (VowHook).",
+      buyFee: "1%",
+      sellFeeNote: "Selling pays 1%, or 2% while the creator has a sale announced or running (VowHook). Trading fees go 80% to the creator and 20% to Vowfi.",
       source: "Uniswap V4Quoter, exact Vowfi pool",
       gasEstimate: gasEstimate.toString(),
     },

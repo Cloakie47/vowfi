@@ -20,16 +20,16 @@ interface IVowVaultWindow {
 /// @notice The Uniswap v4 hook on every Vowfi pool. It makes the pool itself follow the creator's vow:
 ///         - Only the Uniswap LBP strategy can create a Vowfi pool, so nobody can create the pool
 ///           first and get the vault bound to liquidity they control.
-///         - Normal swap fee 0.3%. While a creator sale is announced or running, anyone selling the
-///           token pays 1% instead. Selling just ahead of a known sale gets more expensive, and the
+///         - Normal swap fee 1%. While a creator sale is announced or running, anyone selling the
+///           token pays 2% instead. Selling just ahead of a known sale gets more expensive, and the
 ///           extra fee is paid in the token, which the Vowfi lock burns when fees are collected.
-///           The vault's own slices and every buy keep the 0.3% fee.
+///           The vault's own slices and every buy keep the 1% fee. Fees go to the locked position: 80% of the ETH side to the creator, 20% to Vowfi.
 /// @dev Implements the Liquidity Launcher's IInitializerHook (ERC165 + `authorized()`), so the LBP
 ///      strategy accepts it as `poolParameters.hook`. Pools use the dynamic-fee flag; the fee is set
 ///      on every swap. The factory is set once, right after deployment, by the deployer.
 contract VowHook {
-    uint24 public constant BASE_FEE = 3000; // 0.3%
-    uint24 public constant WINDOW_SELL_FEE = 10_000; // 1%
+    uint24 public constant BASE_FEE = 10_000; // 1%
+    uint24 public constant WINDOW_SELL_FEE = 20_000; // 2%
 
     IPoolManager public immutable poolManager;
     address public immutable authorized; // the Uniswap LBP strategy: the only address that may create a Vowfi pool

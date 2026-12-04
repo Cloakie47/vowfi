@@ -10,6 +10,7 @@ import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
 interface ILockFactory {
     function vaultOf(address token) external view returns (address);
     function positionManager() external view returns (address);
+    function treasury() external view returns (address);
 }
 
 interface ILockVault {
@@ -25,22 +26,28 @@ interface ILockPositionManager {
 /// @title VowLiquidityLock
 /// @notice Receives the Uniswap v4 LP position NFTs from every Vowfi launch and holds them forever.
 ///         It has no function that can move, burn or withdraw a position or its liquidity.
-///         Anyone can collect the swap fees a position has earned: the ETH goes to the token's
-///         creator (income from trading, not from selling) and the token side is burned.
+///         Anyone can collect the swap fees a position has earned: 80% of the ETH goes to the token's
+///         creator (income from trading, not from selling), 20% to the Vowfi treasury, and the token
+///         side is burned. The split is a constant: nobody can change it.
 contract VowLiquidityLock is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
     address public constant BURN = 0x000000000000000000000000000000000000dEaD;
     uint8 internal constant DECREASE_LIQUIDITY = 0x01;
     uint8 internal constant TAKE_PAIR = 0x11;
+    /// Vowfi's share of the ETH side of trading fees. Fixed in the code.
+    uint256 public constant PROTOCOL_FEE_BPS = 2000;
 
     address public immutable deployer;
     address public factory;
 
     mapping(address token => uint256) public ethFeesPaid;
     mapping(address token => uint256) public tokenFeesBurned;
+    mapping(address token => uint256) public ethFeesToTreasury;
 
-    event FeesCollected(address indexed token, uint256 indexed lpTokenId, address indexed creator, uint256 eth, uint256 tokensBurned);
+    event FeesCollected(
+        address indexed token, uint256 indexed lpTokenId, address indexed creator, uint256 ethToCreator, uint256 ethToTreasury, uint256 tokensBurned
+    );
 
     error AlreadySet();
     error NotDeployer();
@@ -86,11 +93,18 @@ contract VowLiquidityLock is ReentrancyGuard {
             tokenFeesBurned[token] += tokens;
             IERC20(token).safeTransfer(BURN, tokens);
         }
-        if (eth > 0) {
-            ethFeesPaid[token] += eth;
-            (bool ok,) = creator.call{value: eth}("");
+        uint256 toTreasury = eth * PROTOCOL_FEE_BPS / 10_000;
+        uint256 toCreator = eth - toTreasury;
+        if (toCreator > 0) {
+            ethFeesPaid[token] += toCreator;
+            (bool ok,) = creator.call{value: toCreator}("");
             if (!ok) revert EthTransferFailed();
         }
-        emit FeesCollected(token, lpTokenId, creator, eth, tokens);
+        if (toTreasury > 0) {
+            ethFeesToTreasury[token] += toTreasury;
+            (bool ok,) = ILockFactory(factory).treasury().call{value: toTreasury}("");
+            if (!ok) revert EthTransferFailed();
+        }
+        emit FeesCollected(token, lpTokenId, creator, toCreator, toTreasury, tokens);
     }
 }
