@@ -1,88 +1,87 @@
-LUNA auction 0x9BC6CDc087a245e8F44630a284491C10d7cA1d84 ends 12264077; BOLT auction 0xde0e19fB2bc8c40BCd17fEcD2342576F01E7Ff42 ends 12264080
+LUNA auction 0x87013AdbdcBCe8B600785CEbd2EcE482cC3e406c ends 12268019; BOLT auction 0x68B8B250406C6Da1f8F5cBEEb270f046A5fa6531 ends 12268026
 == Bidder agents
-  BIDDER_1 bids 0.3 ETH on LUNA at max 3 steps: ok gas 1641519
-  BIDDER_2 bids 0.3 ETH on LUNA at max 2 steps: ok gas 1357298
-  BIDDER_1 bids 0.05 ETH on BOLT at max 5 steps: ok gas 1641507
-  BIDDER_3 bids 0.1 ETH on BOLT at max 20 steps: ok gas 1348426
+  BIDDER_1 bids 0.3 ETH on LUNA at max 3 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_2 bids 0.3 ETH on LUNA at max 2 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_1 bids 0.05 ETH on BOLT at max 5 steps: ok gas 1641529
+  BIDDER_3 bids 0.1 ETH on BOLT at max 20 steps: ok gas 1348448
 == Creator agent buys in its own auction (wallet cap 5% of the auction)
   LUNA creator wallet may bid up to 0.024999999999999999 ETH
-  CREATOR_A bids 0.014999999999999999 ETH on LUNA at max 3 steps: ok gas 1052329
+  CREATOR_A bids 0.014999999999999999 ETH on LUNA at max 3 steps: ok gas 1754045
   CREATOR_A bids 0.014999999999999999 ETH on LUNA (over the cap, must fail) at max 3 steps: FAILED The contract function "submitBid" reverted with the following signature:
-  BIDDER_3 bids 0.2 ETH on LUNA at max 10 steps: ok gas 1164101
-  BIDDER_2 bids 0.05 ETH on BOLT at max 3 steps: ok gas 1161446
-  BIDDER_4 bids 0.2 ETH on LUNA at max 2 steps: ok gas 939861
+  BIDDER_3 bids 0.2 ETH on LUNA at max 10 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_2 bids 0.05 ETH on BOLT at max 3 steps: ok gas 1161468
+  BIDDER_4 bids 0.2 ETH on LUNA at max 2 steps: ok gas 1357320
 == Auctions end
-LUNA auction: graduated true, raised 0.923802447552447552 ETH, clearing 2 steps
-  BIDDER_1 bid #0 (0.3 ETH, max 3): exitBid ok claimed; refund ~-0.000000000014906565 ETH; holds 16850490.286915817533284043 tokens
-  BIDDER_2 bid #1 (0.3 ETH, max 2): exitPartiallyFilledBid(12264014, 0) ok claimed; refund ~0.047222842210031286 ETH; holds 14190495.682123287397482993 tokens
-  CREATOR_A bid #2 (0.014999999999999999 ETH, max 3): exitBid ok claimed; refund ~-0.000000000015081964 ETH; holds 807600.502930682787529736 tokens
-  BIDDER_3 bid #3 (0.2 ETH, max 10): exitBid ok claimed; refund ~-0.000000000016860617 ETH; holds 10350149.03909449045119003 tokens
-  BIDDER_4 bid #4 (0.2 ETH, max 2): exitPartiallyFilledBid(12264014, 0) ok claimed; refund ~0.043974710203069949 ETH; holds 7801264.488935721830513196 tokens
-  LUNA pool created by keeper: ok gas 1826731 tx 0x382e1c03a43d391ecf229000dd3dab8ca13c3332bfed36ebbab420a2baf6836c
-  LUNA locked LP position NFT #42891
-  LUNA vault bound to pool: ok gas 926172
+LUNA auction: graduated true, raised 0.214999999999999998 ETH, clearing 1 steps
+  CREATOR_A bid #0 (0.014999999999999999 ETH, max 3): exitBid ok claimed; refund ~-0.000000355567486041 ETH; holds 1499999.999999999900000832 tokens
+  BIDDER_4 bid #1 (0.2 ETH, max 2): exitBid ok claimed; refund ~-0.000000330667063877 ETH; holds 20000000.000000000000011094 tokens
+  LUNA pool created by keeper: ok gas 1826863 tx 0x17e769b6d6b33aa61082873d89db32be8850739efce0b78b00eb149f883ef43e
+  LUNA locked LP position NFT #42910
+  LUNA vault bound to pool: ok gas 1165636
   LUNA unsold auction tokens swept: ok
-  LUNA burned 3047902.097902083747973496 tokens; vault holds 10000000 (the creator share)
-BOLT auction: graduated true, raised 0.199999999999999999 ETH, clearing 2 steps
-  BIDDER_1 bid #0 (0.05 ETH, max 5): exitBid ok claimed; refund ~-0.000000000017242721 ETH; holds 2500000.000000000000001386 tokens
-  BIDDER_3 bid #1 (0.1 ETH, max 20): exitBid ok claimed; refund ~-0.000000000016912688 ETH; holds 5000000.000000000000002773 tokens
-  BIDDER_2 bid #2 (0.05 ETH, max 3): exitBid ok claimed; refund ~-0.000000000015744526 ETH; holds 2500000.000000000000001386 tokens
-  BOLT pool created by keeper: ok gas 1728811 tx 0x6f39393db12159f0d6f92b9b483fa2abb0d506f19c7fe96dcc04ed23a12e46ba
-  BOLT locked LP position NFT #42892
-  BOLT vault bound to pool: ok gas 926325
+  LUNA burned 51299999.999999990951223395 tokens; vault holds 10000000 (the creator share)
+BOLT auction: graduated true, raised 0.199999999999999999 ETH, clearing 1 steps
+  BIDDER_1 bid #0 (0.05 ETH, max 5): exitBid ok claimed; refund ~-0.000000228812758717 ETH; holds 5000000.000000000000002773 tokens
+  BIDDER_3 bid #1 (0.1 ETH, max 20): exitBid ok claimed; refund ~-0.000000207322917673 ETH; holds 10000000.000000000000005547 tokens
+  BIDDER_2 bid #2 (0.05 ETH, max 3): exitBid ok claimed; refund ~-0.000000187248394226 ETH; holds 5000000.000000000000002773 tokens
+  BOLT pool created by keeper: ok gas 1728955 tx 0xe7a90f533aa86612b03d557504b4064e5789b06a6749c3bb33185a29d81a7f67
+  BOLT locked LP position NFT #42911
+  BOLT vault bound to pool: ok gas 1165636
   BOLT unsold auction tokens swept: ok
-  BOLT burned 71999999.999999996975310164 tokens; vault holds 10000000 (the creator share)
+  BOLT burned 53999999.999999991403464554 tokens; vault holds 10000000 (the creator share)
 == Creator agents
   LUNA creator up-front share released: ok
   LUNA creator tries to sell over the cap: refused (The contract function "announceSale" reverted.)
   LUNA non-creator tries to announce: refused
-  LUNA announces 500000 tokens to fresh payout 0x042b982994b882FE7C0fd24FA870cD3A1420a521: ok gas 1345196
+  LUNA announces 500000 tokens to fresh payout 0x042b982994b882FE7C0fd24FA870cD3A1420a521: ok gas 1345349
   BOLT creator up-front share released: ok
   BOLT creator tries to sell over the cap: refused (The contract function "announceSale" reverted.)
   BOLT non-creator tries to announce: refused
   BOLT announces 500000 tokens to fresh payout 0xbaC47400e1aae681F9FD85699e0b1051cBC67987: ok gas 1345337
   keeper tries to sell during the notice period: refused
 == Keeper agents
-BOLT window: 500000 tokens, opens 1796315592, closes 1796315892
-LUNA window: 500000 tokens, opens 1796315568, closes 1796315868
-  KEEPER_1 sold a slice, gas 807095, tx 0x57c0b850d3735ddf9d494d78fe336fe764633c38520e4161606db6c77b454f6f
-  KEEPER_2 refused: The contract function "executeSlice" reverted.
-  KEEPER_1 sold a slice, gas 708279, tx 0xebcc992a40d5b5eeda9ab82547a9d1341b3d9c56e2c3812f9e582238f7e521ea
-  KEEPER_2 refused: The contract function "executeSlice" reverted.
-  KEEPER_2 refused: The contract function "executeSlice" reverted.
+LUNA window: 500000 tokens, opens 1796368044, closes 1796368344
+BOLT window: 500000 tokens, opens 1796368068, closes 1796368368
   KEEPER_1 refused: The contract function "executeSlice" reverted.
-  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 sold a slice, gas 839532, tx 0x91f9e65e97abc4f31b194df404abea8ae41d43c1598adee6294e86e720580145
   KEEPER_1 refused: The contract function "executeSlice" reverted.
-  KEEPER_1 refused: Missing or invalid parameters.
-  KEEPER_2 refused: Missing or invalid parameters.
-  KEEPER_1 sold a slice, gas 357627, tx 0x7f0b16b67594ba5ab2b3be17a50e61054f10ba7d662509514c83d1f267189d0e
+  KEEPER_2 sold a slice, gas 840381, tx 0x7433322b510b696c1c46a389fd03fffd7f7fcc85e3a6e0547a54b6504150a5b4
   KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 sold a slice, gas 395039, tx 0xf2749cd7c1cd09f52b69b45e355fa370a822bc4870c33e066b2487dd831151fb
   KEEPER_2 refused: The contract function "executeSlice" reverted.
   KEEPER_1 refused: The contract function "executeSlice" reverted.
-  KEEPER_2 sold a slice, gas 417770, tx 0x7262b7431bf27e5a3b555e8ca6775758f714fc1140d3dc03494c2b3433e13366
-  KEEPER_1 refused: The contract function "executeSlice" reverted.
-  KEEPER_1 refused: The contract function "executeSlice" reverted.
-  KEEPER_2 sold a slice, gas 357599, tx 0x8b8d82f607d9de69376317c96d90bb3afec3cb9c0a4df3aa0f6ed4ac3059e1f6
-  KEEPER_1 refused: The contract function "executeSlice" reverted.
-  KEEPER_2 sold a slice, gas 377838, tx 0x86c163c711dd80fff506321b4b68a947f6b99514267bfac65d14b04838af65b6
-  KEEPER_2 refused: The contract function "executeSlice" reverted.
   KEEPER_1 refused: The contract function "executeSlice" reverted.
   KEEPER_2 refused: The contract function "executeSlice" reverted.
-  KEEPER_1 sold a slice, gas 377866, tx 0xbecf19012639593260476dde0b97f933a06eafdb71bb48f6fa27b4150bfde659
+  KEEPER_1 sold a slice, gas 395003, tx 0x12f79bc814654806613c6379dd7462374b38af20e1cd9dbd6b32bd8670e69d48
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 sold a slice, gas 394971, tx 0xcbbd30b428354844b509e79ae2395711bc42ad17ffc43b5145e1cecba22940c1
   KEEPER_1 refused: The contract function "executeSlice" reverted.
-  KEEPER_2 sold a slice, gas 357663, tx 0xbc24a19208db9743d938d1dde83300fb198489bec94bf15f3f3ab5bbb23d1b87
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 sold a slice, gas 395007, tx 0x52a6fdb6b8d2fed30ac5a0ac4a26a205b6514eda3a6cbe023b5648bc11f862c8
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 sold a slice, gas 394122, tx 0xee57ab372480d233234cf2996256b05f6a2f466dd5a3a77996639a3edde75a3f
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 sold a slice, gas 395103, tx 0x8afc67ac7666e9a3eee997c642e7ffaaf7bdda5c89c81931e53f061b48ba159a
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
   KEEPER_1 refused: The contract function "executeSlice" reverted.
   KEEPER_2 refused: The contract function "executeSlice" reverted.
   KEEPER_2 refused: The contract function "executeSlice" reverted.
   KEEPER_1 refused: The contract function "executeSlice" reverted.
-LUNA after window: sold 500000 tokens, ETH to creator so far 0.194745069187361874
   KEEPER_2 refused: The contract function "executeSlice" reverted.
   KEEPER_1 refused: The contract function "executeSlice" reverted.
-BOLT after window: sold 330855.122635712338195146 tokens, ETH to creator so far 0.046329663964600004
-  LUNA payout address received 0.029590702432243446 ETH
-  BOLT payout address received 0.016515194324248308 ETH
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+LUNA after window: sold 500000 tokens, ETH to creator so far 0.043410011429129418
+BOLT after window: sold 500000 tokens, ETH to creator so far 0.040700173033645955
+  LUNA payout address received 0.034300713861372864 ETH
+  BOLT payout address received 0.021215367357894263 ETH
 == Trading fees from the locked liquidity (anyone can collect: ETH to the creator, tokens burned)
-  LUNA collectFees: ok gas 598159; ETH to creator 0.000029999999999999, tokens burned 3499.999999999999999999
-  BOLT collectFees: ok gas 356164; ETH to creator 0, tokens burned 992.565367907137014587
-  KEEPER_1 balance 0.150013098401155115 ETH
-  KEEPER_2 balance 0.150019401444240768 ETH
+  LUNA collectFees: ok gas 356672; ETH to creator 0, tokens burned 5000
+  BOLT collectFees: ok gas 356672; ETH to creator 0, tokens burned 5000
+  KEEPER_1 balance 0.150011493571149407 ETH
+  KEEPER_2 balance 0.150024223841297867 ETH

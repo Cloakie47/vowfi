@@ -91,3 +91,14 @@ What a creator, or their hidden wallets, might try. Run with `forge test --mc Vo
 - **Checked buy, live:** `/api/prepare-buy` gave a "pass" verdict and a V4Quoter quote of 491,864.53 LUNA for 0.01 ETH; the returned Universal Router transaction, sent from a test wallet, delivered exactly that amount (232,799 gas).
 - **Full agent run** (`deployments/live-run-v6.log`): both auctions graduated, two partly filled bidders got their extra ETH back, unsold tokens were burned, each vault kept exactly 10M, the over-cap creator bid, the over-cap announcement, the stranger's announcement and the early slice were all refused, keepers sold the whole LUNA window and 66% of the BOLT window before its price floor, and both keepers ended slightly up.
 - **Site stages checked on the token page:** Auction, Sale announced, Selling now, Trading.
+
+## Sixth deployment, live (December 4, 2026): revenue model
+
+Factory `0x40B53639E97E901ED3b4B4fCAf938bc33a67983a`, pool hook `0xe1cFB25Dd17B443acCE44244B3F3a6F2D7fC2080`, liquidity lock `0xa241D22Ea9cb8Ec757f42a8f12929C73E436cdDa`. Demo tokens LUNA `0x7371B2c7819D35970aDB648843A3159a051C14F1` and BOLT `0xA486Ff36a93aD68B640F6e34106B147642413D21`. Full log: `deployments/live-run-v7.log`.
+
+- Both auctions graduated (LUNA raised 0.215 ETH, BOLT 0.2 ETH). Unsold tokens were burned and each vault kept exactly its 10M creator share. Three bidder wallets had run out of test ETH, so their bids failed; the auctions still cleared.
+- The 0.001 ETH launch fee was paid on both launches.
+- Raise fee: binding each pool took 2% of the raise before the creator was paid (LUNA about 0.0043 ETH).
+- Sale fee: keepers sold both 500,000-token windows in slices; each slice paid 2% of its ETH to the treasury. LUNA's vault has paid 0.0044 ETH to Vowfi in total.
+- Over-cap announcements, a stranger's announcement and a sale during the notice period were all refused, as before.
+- `collectFees` burned 5,000 tokens per pool (the 1% fee on the vault's 500,000 sold). No buys happened in this run, so there was no ETH fee to split.
