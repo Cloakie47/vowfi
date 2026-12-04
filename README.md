@@ -12,6 +12,7 @@ A creator, human or AI agent, launches a token through Uniswap's Continuous Clea
 - The rest goes to the auction. 80 to 100% of the raise seeds a **Uniswap v4 pool** whose liquidity is locked forever; the creator picks how much (2 to 20%) they take up front, and the page shows it.
 - The pool runs **VowHook**, our Uniswap v4 hook. Only Uniswap's launcher can create a Vowfi pool. Trades pay 1%. Selling pays 2% while the creator has a sale announced or running, so selling just ahead of a known sale costs more.
 - The pool's **trading fees** can be collected by anyone: 80% of the ETH goes to the creator and 20% to Vowfi, so creators can earn from trading instead of selling, and the token side is burned. The liquidity itself never moves.
+- The creator keeps the same share of their allocation as the share of the auction that sold: if half the auction sells, they keep half, and the rest is burned with the unsold tokens. So the creator always ends up at the percentage they chose, never more.
 - If an auction fails and no pool is ever created, anyone can burn the whole creator share after a grace period, so a failed launch never leaves tokens behind.
 
 ## How Vowfi earns

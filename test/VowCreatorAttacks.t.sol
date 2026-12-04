@@ -307,7 +307,7 @@ contract VowCreatorAttacksTest is VowForkTest {
             windows++;
             vm.warp(vault.nextNormalAnnounceAt());
         }
-        uint256 maxPerWindow = vault.allocation() * vault.plan().capBps / 10_000;
+        uint256 maxPerWindow = vault.creatorShare() * vault.plan().capBps / 10_000;
         assertEq(vault.windowsOpened(), windows);
         console2.log("LIMITED: at most 5% of the share per period; announced windows", windows);
         console2.log("   max tokens per window", maxPerWindow / 1e18);

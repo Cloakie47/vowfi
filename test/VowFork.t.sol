@@ -302,7 +302,7 @@ contract VowForkTest is Test {
 
         // Over-cap announcement fails.
         uint256 cap = vault.normalAllowance();
-        assertEq(cap, SUPPLY / 10 * 500 / 10_000);
+        assertEq(cap, vault.creatorShare() * 500 / 10_000);
         vm.prank(creator);
         vm.expectRevert(abi.encodeWithSelector(VowVault.OverCap.selector, cap + 1, cap));
         vault.announceSale(cap + 1, address(0));
@@ -345,13 +345,13 @@ contract VowForkTest is Test {
         vault.announceSale(1 ether, address(0));
         assertGt(vault.totalExpired(), 0, "unsold expired");
         assertEq(vault.totalSold(), sold);
-        assertEq(IERC20(token).balanceOf(address(vault)) + sold, SUPPLY / 10 + _leftoverTokens(token, vault, sold));
+        assertEq(IERC20(token).balanceOf(address(vault)) + sold, vault.creatorShare() + _leftoverTokens(token, vault, sold));
     }
 
     /// Leftover auction and LP tokens are also swept into the vault, so the vault may hold more than
     /// the allocation. Return that extra for the balance check.
     function _leftoverTokens(address token, VowVault vault, uint256 sold) internal view returns (uint256) {
-        return IERC20(token).balanceOf(address(vault)) + sold - SUPPLY / 10;
+        return IERC20(token).balanceOf(address(vault)) + sold - vault.creatorShare();
     }
 
     function test_creatorWalletBidIsCapped_othersAreNot() public {
@@ -410,7 +410,7 @@ contract VowForkTest is Test {
 
         vm.prank(creator);
         vault.announceEmergency(eCap, address(0));
-        assertEq(vault.normalAllowance(), SUPPLY / 10 * 500 / 10_000 - eCap);
+        assertEq(vault.normalAllowance(), vault.creatorShare() * 500 / 10_000 - eCap);
     }
 
     function test_cap_tightenNow_loosenLater() public {

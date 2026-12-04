@@ -22,6 +22,7 @@ interface IFactoryRefs {
     function treasury() external view returns (address);
     function upfrontBps(address token) external view returns (uint16);
     function failAfterBlock(address token) external view returns (uint256);
+    function auctionOf(address token) external view returns (address);
 }
 
 interface IPositionManagerLike {
@@ -30,8 +31,9 @@ interface IPositionManagerLike {
     function getPositionLiquidity(uint256 id) external view returns (uint128);
 }
 
-interface ISweepable {
+interface IAuctionSupply {
     function sweepUnsoldTokens() external;
+    function totalSupply() external view returns (uint128);
 }
 
 interface ITextResolver {
@@ -89,7 +91,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     address public immutable poolHook; // VowHook, the only hook a Vowfi pool may use
     uint24 public immutable poolFee;
     int24 public immutable poolTickSpacing;
-    uint256 public immutable allocation; // the creator allocation minted into this vault at launch
+    uint256 public immutable allocation; // the creator allocation minted into this vault at launch (the most the creator can keep)
     uint16 public immutable maxCapBps; // the factory's safe limit: the cap can never be loosened above it
     ITextResolver public immutable resolver; // optional ENS resolver, may be zero
     bytes public ensName; // DNS-encoded ENS name, e.g. luna.vowfi.eth (empty if none)
@@ -117,6 +119,10 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     uint256 public totalBurned; // unsold auction and leftover pool tokens, burned so the vault never holds more than the creator's share
     uint256 public totalEthToTreasury; // Vowfi's fees taken by this vault (raise fee and sale fee)
     bool public raiseFeeTaken;
+    /// The creator's share after the auction: allocation times the share of the auction that sold. Equal to
+    /// allocation until the pool is bound. Every limit and the burn use this, never more.
+    uint256 public creatorShare;
+    uint256 public auctionUnsold; // auction tokens that did not sell, swept into this vault and burned
     bool public launchFailed; // the pool never came: the whole creator share was burned
 
     /// Where excess tokens go. The token has no burn function, so they are sent to this unspendable address.
@@ -199,6 +205,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         poolFee = _poolFee;
         poolTickSpacing = _poolTickSpacing;
         allocation = _allocation;
+        creatorShare = _allocation;
         maxCapBps = _maxCapBps;
         resolver = _resolver;
         ensName = _ensName;
@@ -219,13 +226,13 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
 
     /// @notice Tokens the creator may announce in the next normal window.
     function normalAllowance() public view returns (uint256) {
-        uint256 cap = allocation * _plan.capBps / 10_000;
+        uint256 cap = creatorShare * _plan.capBps / 10_000;
         return cap > emergencyDebt ? cap - emergencyDebt : 0;
     }
 
     /// @notice Tokens the creator may announce in an emergency right now.
     function emergencyAllowance() public view returns (uint256) {
-        uint256 cap = allocation * _plan.emergencyBps / 10_000;
+        uint256 cap = creatorShare * _plan.emergencyBps / 10_000;
         uint256 used = block.timestamp >= uint256(emergencyPeriodStart) + _plan.emergencyPeriod ? 0 : emergencyUsed;
         return cap > used ? cap - used : 0;
     }
@@ -260,6 +267,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         lpTokenIdLocked = lpTokenId;
         poolBound = true;
         emit PoolBound(_key.toId(), address(_key.hooks));
+        _settleAuction();
         _burnExcess();
         _takeRaiseFee();
         publish();
@@ -471,16 +479,28 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         _publishState();
     }
 
-    /// The auction only lets its tokens recipient (this vault) sweep unsold tokens. Anyone can trigger it;
-    /// whatever arrives is burned. Calling a wrong address does nothing useful: the vault gives no approvals.
-    function sweepAuction(address auction) external nonReentrant {
-        ISweepable(auction).sweepUnsoldTokens();
-        _burnExcess();
-        _publishState();
+    /// @dev Runs once, when the pool is bound (the auction has ended and migrated). Only this vault may sweep
+    ///      the auction's unsold tokens (it is the auction's tokens recipient), so what arrives in this call is
+    ///      exactly the unsold part. The creator keeps the same fraction of their allocation as the fraction of
+    ///      the auction that sold; the rest is burned with the unsold tokens by _burnExcess.
+    ///      The auction address comes from Uniswap's LBP strategy, recorded by the factory at launch.
+    event AuctionSettled(address indexed auction, uint256 auctionSupply, uint256 unsold, uint256 creatorShare);
+
+    function _settleAuction() internal {
+        address auction = IFactoryRefs(factory).auctionOf(address(token));
+        if (auction == address(0)) return;
+        uint256 before = token.balanceOf(address(this));
+        IAuctionSupply(auction).sweepUnsoldTokens();
+        uint256 unsold = token.balanceOf(address(this)) - before;
+        uint256 supply = IAuctionSupply(auction).totalSupply();
+        if (unsold > supply) unsold = supply;
+        auctionUnsold = unsold;
+        creatorShare = supply == 0 ? 0 : allocation * (supply - unsold) / supply;
+        emit AuctionSettled(auction, supply, unsold, creatorShare);
     }
 
     function _burnExcess() internal {
-        uint256 keep = allocation - totalSold;
+        uint256 keep = creatorShare - totalSold;
         uint256 bal = token.balanceOf(address(this));
         if (bal <= keep) return;
         uint256 excess = bal - keep;
@@ -511,7 +531,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         _set(
             "vow.plan",
             string.concat(
-                "cap ", uint256(_plan.capBps).toString(), " bps of ", allocation.toString(),
+                "cap ", uint256(_plan.capBps).toString(), " bps of ", creatorShare.toString(),
                 " per ", uint256(_plan.period).toString(), "s; notice ", uint256(_plan.notice).toString(),
                 "s; floor -", uint256(_plan.floorBps).toString(), " bps; emergency ",
                 uint256(_plan.emergencyBps).toString(), " bps per ", uint256(_plan.emergencyPeriod).toString(), "s; max cap ",

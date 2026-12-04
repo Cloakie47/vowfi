@@ -197,8 +197,9 @@ for (const [t, label] of [[A, "LUNA"], [B, "BOLT"]]) {
   note(`  ${label} locked LP position NFT #${lpId}`);
   const bnd = await send("KEEPER_1", { address: t.vault, abi: vowVaultAbi, functionName: "bindPool", args: [lpId] });
   note(`  ${label} vault bound to pool: ${bnd.ok ? "ok gas " + bnd.gas : "FAILED " + bnd.err}`);
-  const sw = await send("KEEPER_2", { address: t.vault, abi: vowVaultAbi, functionName: "sweepAuction", args: [t.auction] });
-  note(`  ${label} unsold auction tokens swept: ${sw.ok ? "ok" : "FAILED " + sw.err}`);
+  const [share, alloc, unsold] = await Promise.all(["creatorShare", "allocation", "auctionUnsold"].map((fn) =>
+    pc.readContract({ address: t.vault, abi: vowVaultAbi, functionName: fn })));
+  note(`  ${label} auction unsold ${formatEther(unsold)}; creator keeps ${formatEther(share)} of ${formatEther(alloc)}`);
   const burned = await pc.readContract({ address: t.vault, abi: vowVaultAbi, functionName: "totalBurned" });
   const held = await pc.readContract({ address: t.token, abi: erc20, functionName: "balanceOf", args: [t.vault] });
   note(`  ${label} burned ${formatEther(burned)} tokens; vault holds ${formatEther(held)} (the creator share)`);

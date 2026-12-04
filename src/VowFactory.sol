@@ -7,6 +7,15 @@ import {SignatureChecker} from "@openzeppelin/contracts/utils/cryptography/Signa
 import {Create2} from "@openzeppelin/contracts/utils/Create2.sol";
 import {ReentrancyGuard} from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
 import {IPoolManager} from "@uniswap/v4-core/src/interfaces/IPoolManager.sol";
+import {IHooks} from "@uniswap/v4-core/src/interfaces/IHooks.sol";
+import {PoolKey} from "@uniswap/v4-core/src/types/PoolKey.sol";
+import {PoolId, PoolIdLibrary} from "@uniswap/v4-core/src/types/PoolId.sol";
+import {Currency} from "@uniswap/v4-core/src/types/Currency.sol";
+
+/// Uniswap's LBP strategy records which auction (initializer) will create each pool, until it migrates.
+interface ILBPRegistry {
+    function registeredPoolIds(PoolId poolId) external view returns (address);
+}
 import {VowVault, ITextResolver} from "./VowVault.sol";
 import {VowEns} from "./VowEns.sol";
 import {
@@ -95,6 +104,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
     mapping(address token => uint16) public upfrontBps;
     /// After this block, a launch whose vault never bound a pool can be closed as failed (see VowVault.closeFailedLaunch).
     mapping(address token => uint256) public failAfterBlock;
+    /// The token's Uniswap auction, read from the LBP strategy at launch. The vault sweeps its unsold tokens.
+    mapping(address token => address) public auctionOf;
     /// ETH the creator's wallet has bid, per auction (keyed by the calling auction).
     mapping(address auction => uint256) public creatorBidWei;
     address[] public allTokens;
@@ -292,6 +303,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
 
         if (IERC20(token).balanceOf(vault) != allocation) revert BadConfig("allocation");
         upfrontBps[token] = _upfrontBps(mp);
+        auctionOf[token] = _auctionFor(token, mp.poolParameters.tickSpacing);
         failAfterBlock[token] = uint256(abi.decode(initParams, (AuctionParameters)).claimBlock) + failGraceBlocks;
 
         vaultOf[token] = vault;
@@ -305,6 +317,18 @@ contract VowFactory is EIP712, ReentrancyGuard {
         emit Launched(token, vault, p.creator, p.totalSupply, allocation, p.label);
         (bool ok,) = treasury.call{value: msg.value}("");
         if (!ok) revert FeeTransferFailed();
+    }
+
+    function _auctionFor(address token, int24 tickSpacing) internal view returns (address auction) {
+        PoolKey memory k = PoolKey({
+            currency0: Currency.wrap(address(0)),
+            currency1: Currency.wrap(token),
+            fee: 0x800000,
+            tickSpacing: tickSpacing,
+            hooks: IHooks(poolHook)
+        });
+        auction = ILBPRegistry(lbpStrategy).registeredPoolIds(PoolIdLibrary.toId(k));
+        if (auction == address(0)) revert BadConfig("auction");
     }
 
     function _ensFor(string calldata label) internal view returns (ITextResolver, bytes memory) {
