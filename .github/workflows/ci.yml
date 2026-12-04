@@ -1,0 +1,59 @@
+name: checks
+
+# Runs the contract tests and the web build on every pull request and on every push to main.
+# Needs no secrets: the fork tests read Sepolia through the public archive gateway in foundry.toml.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  contracts:
+    name: Contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - uses: foundry-rs/foundry-toolchain@v1
+        with:
+          # Same version the tests were last run with locally; bump on purpose, not by surprise.
+          version: v1.8.6
+      # The fork tests pin a past Sepolia block, so the chain data they read never changes.
+      # Caching Foundry's RPC cache makes later runs faster and less dependent on the public gateway.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.foundry/cache/rpc
+          key: foundry-rpc-${{ hashFiles('test/**', 'foundry.toml') }}
+          restore-keys: foundry-rpc-
+      - run: forge --version
+      - run: forge build
+      - run: forge test -vv
+
+  web:
+    name: Web app build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      # The build also type-checks the app. Running tsc on its own fails, because Next.js
+      # generates some route types (RouteContext, LayoutProps, PageProps) during the build.
+      - run: npm run build
