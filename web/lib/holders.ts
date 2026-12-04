@@ -54,6 +54,7 @@ export async function loadHolders(
     burned,
     circulating,
     walletCount: wallets.length,
+    topWalletBalance: top?.balance ?? 0n,
     // The largest single wallet, as a share of circulating supply (what traders care about).
     topWalletPctOfCirculating: top && circulating > 0n ? Number((top.balance * 1_000_000n) / circulating) / 10_000 : 0,
   };

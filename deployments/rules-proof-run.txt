@@ -1,5 +1,5 @@
-# Rules proof, 2026-12-04T18:09Z, Ethereum Sepolia. Simulated from the creator's address; nothing sent.
-Vowfi rules proof: nova.vowfi.eth (NOVA)
+# Five live enforcement tests, 2026-12-04T18:18Z, Ethereum Sepolia. Simulated from the caller's address; nothing sent.
+Five live enforcement tests: nova.vowfi.eth (NOVA)
   vault 0xbc4c736e3dE93B8e01a22ebE96070B71E9ba3e4B, holding 9,020,000 NOVA for creator 0x020B8A68f6491Bf97F428bb1F4b53bccdC62755B
   plan: at most 10% per period, 120s notice, sold evenly over 300s, each piece moves the price at most 2%
   Each attempt below is simulated from the creator's own address on live Sepolia. Nothing is sent.
@@ -30,7 +30,9 @@ Attempt 4. Pull the tokens straight out of the vault
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   REJECTED BY THE CONTRACT: InsufficientAllowance
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
-  meaning: the vault never approved anyone to move its tokens; there is no withdraw
+  meaning: the creator tried to move tokens out of the vault directly; the contract rejected the transfer because the vault does not grant that allowance
+  read first: allowance(vault, creator) = 0 NOVA; vault balance = 9,020,000 NOVA
+  control: the same transfer sent by the vault itself would succeed, so only the missing allowance stops the creator
 
 Attempt 5. A stranger announces a sale for the creator
   vault.announceSale(1 token, stranger)  from 0x...dEaD
@@ -39,5 +41,6 @@ Attempt 5. A stranger announces a sale for the creator
   !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
   meaning: only the creator can announce a sale
 
-5 of 5 attempts were rejected by the contracts.
-  The only way out of the vault is an announced sale, sold evenly into the token's own Uniswap pool.
+5 of 5 live enforcement tests rejected by the contracts.
+  These five tests show these five rules hold right now. They are not proof that no other attack exists.
+  By design, tokens leave the vault only through announced sales into the token's own Uniswap pool, or burns.

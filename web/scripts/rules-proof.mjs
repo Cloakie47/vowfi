@@ -1,4 +1,6 @@
-// Vowfi rules proof: the creator tries to break their own selling plan, and the live contracts say no.
+// Vowfi rules proof: five live enforcement tests. The creator tries to break their own selling plan in five
+// specific ways, and the live contracts say no. They show these five rules hold; they do not prove that no
+// other attack exists.
 // Every attempt is simulated (eth_call) from the creator's real address against the live Sepolia
 // contracts, so the answer is exactly what the chain would do. Nothing is sent and no key is needed.
 //
@@ -41,6 +43,8 @@ const vaultAbi = parseAbi([
 const tokenAbi = parseAbi([
   "function balanceOf(address) view returns (uint256)", "function symbol() view returns (string)",
   "function transferFrom(address from, address to, uint256 amount) returns (bool)",
+  "function transfer(address to, uint256 amount) returns (bool)",
+  "function allowance(address owner, address spender) view returns (uint256)",
   "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
   "error InsufficientAllowance()",
 ]);
@@ -58,14 +62,14 @@ function meaning(name, a, sym) {
     case "NotLooser": return "a looser cap above the factory's limit is refused (and any loosening waits out the delay)";
     case "NotCreator": return "only the creator can announce a sale";
     case "InsufficientAllowance":
-    case "ERC20InsufficientAllowance": return "the vault never approved anyone to move its tokens; there is no withdraw";
+    case "ERC20InsufficientAllowance": return "the creator tried to move tokens out of the vault directly; the contract rejected the transfer because the vault does not grant that allowance";
     case "PoolNotBound": return "no Uniswap pool yet, so nothing can be sold";
     case "LaunchIsFailed": return "the launch failed; the creator share was burned";
     default: return "";
   }
 }
 
-async function attempt(n, title, call, sym) {
+async function attempt(n, title, call, sym, evidence) {
   say("");
   say(bold(`Attempt ${n}. ${title}`));
   say(dim(`  ${call.label}`));
@@ -80,12 +84,13 @@ async function attempt(n, title, call, sym) {
     const name = r.data?.errorName ?? (r.signature ? `unknown ${r.signature}` : "reverted");
     const a = r.data?.args ?? [];
     const why = meaning(name, a, sym);
-    emit({ attempt: n, title, call: call.label, result: "rejected", error: name, args: a.map(String), meaning: why });
+    emit({ attempt: n, title, call: call.label, result: "rejected", error: name, args: a.map(String), meaning: why, evidence: evidence ?? null });
     const head = `  REJECTED BY THE CONTRACT: ${name}`;
     say(red("  " + "!".repeat(head.length - 2)));
     say(red(head));
     say(red("  " + "!".repeat(head.length - 2)));
     if (why) say(`  meaning: ${why}`);
+    if (evidence) for (const l of evidence) say(dim(`  ${l}`));
     return true;
   }
 }
@@ -110,7 +115,7 @@ const [creator, sym, held, plan, maxCap, active, sellable] = await Promise.all([
   pc.readContract({ address: vault, abi: vaultAbi, functionName: "sellableNow" }),
 ]);
 emit({ step: "setup", target, token, vault, creator, vaultHolds: held.toString(), capBps: plan.capBps, maxCapBps: maxCap, windowActive: active });
-say(bold(`Vowfi rules proof: ${target} (${sym})`));
+say(bold(`Five live enforcement tests: ${target} (${sym})`));
 say(`  vault ${vault}, holding ${tok(held)} ${sym} for creator ${creator}`);
 say(`  plan: at most ${plan.capBps / 100}% per period, ${plan.notice}s notice, sold evenly over ${plan.window}s, each piece moves the price at most ${plan.impactBps / 100}%`);
 say(dim("  Each attempt below is simulated from the creator's own address on live Sepolia. Nothing is sent."));
@@ -135,13 +140,24 @@ const attempts = [
     label: "vault.announceSale(1 token, stranger)  from 0x...dEaD",
     req: { ...base, account: "0x000000000000000000000000000000000000dEaD", functionName: "announceSale", args: [10n ** 18n, "0x000000000000000000000000000000000000dEaD"] } }],
 ];
+// Evidence for test 4: no allowance, tokens are there, and the same transfer sent by the vault itself would work,
+// so the allowance rule is what stops the creator (not an empty vault or a broken setup).
+const allowance = await pc.readContract({ address: token, abi: tokenAbi, functionName: "allowance", args: [vault, creator] });
+const control = await pc.simulateContract({ address: token, abi: tokenAbi, account: vault, functionName: "transfer", args: [creator, amt] }).then(() => true, () => false);
+const transferEvidence = [
+  `read first: allowance(vault, creator) = ${tok(allowance)} ${sym}; vault balance = ${tok(held)} ${sym}`,
+  control
+    ? "control: the same transfer sent by the vault itself would succeed, so only the missing allowance stops the creator"
+    : held === 0n ? "the vault is empty (share burned), so there is nothing to move either way" : "control call could not be simulated",
+];
 let rejected = 0;
-for (let i = 0; i < attempts.length; i++) if (await attempt(i + 1, attempts[i][0], attempts[i][1], sym)) rejected++;
+for (let i = 0; i < attempts.length; i++) if (await attempt(i + 1, attempts[i][0], attempts[i][1], sym, i === 3 ? transferEvidence : null)) rejected++;
 
 say("");
-const line = `${rejected} of ${attempts.length} attempts were rejected by the contracts.`;
+const line = `${rejected} of ${attempts.length} live enforcement tests rejected by the contracts.`;
 say(rejected === attempts.length ? green(bold(line)) : yellow(bold(line)));
 if (active) say(dim(`  A sale window is open right now (${tok(sellable)} ${sym} sellable at the even pace), so selling inside it is the plan working as announced.`));
-say(dim("  The only way out of the vault is an announced sale, sold evenly into the token's own Uniswap pool."));
+say(dim("  These five tests show these five rules hold right now. They are not proof that no other attack exists."));
+say(dim("  By design, tokens leave the vault only through announced sales into the token's own Uniswap pool, or burns."));
 emit({ step: "summary", rejected, total: attempts.length });
 process.exitCode = 0;

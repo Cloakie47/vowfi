@@ -1,12 +1,15 @@
 import { type Address, BaseError, ContractFunctionRevertedError, type PublicClient, parseAbi } from "viem";
 import { vowVaultAbi } from "./abis";
 
-/// The creator tries to break their own plan; the live contracts say no. Every attempt is an eth_call from the
+/// Five live enforcement tests: five specific attempts to break the plan, run against the live contracts. They show
+/// these five rules hold right now; they do not prove that no other attack exists. Every attempt is an eth_call from the
 /// creator's real address (or a stranger's), so the answer is exactly what the chain would do. Nothing is sent.
 /// Used by the token page, GET /api/proof/<token> and web/scripts/rules-proof.mjs (same five attempts).
 
 const tokenAbi = parseAbi([
   "function transferFrom(address from, address to, uint256 amount) returns (bool)",
+  "function transfer(address to, uint256 amount) returns (bool)",
+  "function allowance(address owner, address spender) view returns (uint256)",
   "error InsufficientAllowance()",
   "error ERC20InsufficientAllowance(address spender, uint256 allowance, uint256 needed)",
 ]);
@@ -19,6 +22,8 @@ export type ProofAttempt = {
   error: string | null;
   args: string[];
   meaning: string;
+  /// Facts read before the attempt that show the rejection comes from the intended rule, not a setup problem.
+  evidence?: string;
 };
 
 const fmt = (w: bigint) => (Number(w / 10n ** 14n) / 10_000).toLocaleString("en-US", { maximumFractionDigits: 0 });
@@ -35,7 +40,7 @@ function meaning(name: string, a: readonly unknown[], sym: string) {
     case "NotLooser": return "A cap above the factory's limit is refused, and any loosening waits out the delay.";
     case "NotCreator": return "Only the creator can announce a sale.";
     case "InsufficientAllowance":
-    case "ERC20InsufficientAllowance": return "The vault never approved anyone to move its tokens; there is no withdraw.";
+    case "ERC20InsufficientAllowance": return "The creator tried to move tokens out of the vault directly. The contract rejected the transfer because the vault does not grant that allowance.";
     case "PoolNotBound": return "No Uniswap pool yet, so nothing can be sold.";
     case "LaunchIsFailed": return "The launch failed; the creator share was burned.";
     default: return "";
@@ -76,6 +81,19 @@ export async function rulesProof(
       run: () => c.simulateContract({ ...base, account: STRANGER, functionName: "announceSale", args: [10n ** 18n, STRANGER] }),
     },
   ];
+  // Evidence for the direct-transfer test: the creator has no allowance, and the vault holds the tokens, so the
+  // allowance rule is what blocks it. Control: the same transfer sent by the vault itself would go through.
+  const [allowance, control] = await Promise.all([
+    c.readContract({ address: t.token, abi: tokenAbi, functionName: "allowance", args: [t.vault, t.creator] }),
+    c.simulateContract({ address: t.token, abi: tokenAbi, account: t.vault, functionName: "transfer", args: [t.creator, amt] })
+      .then(() => true, () => false),
+  ]);
+  const transferEvidence = `Read first: allowance(vault, creator) = ${fmt(allowance)} ${t.symbol}; vault balance = ${fmt(t.held)} ${t.symbol}. ` +
+    (control
+      ? "Control: the same transfer sent by the vault itself would succeed, so only the missing allowance stops the creator. The vault's code never grants one; its tokens leave only through plan sales into the pool or burns."
+      : t.held === 0n
+        ? "The vault is empty (the share was burned), so there is nothing to move either way."
+        : "Control call could not be simulated; the rejection still names the allowance rule.");
   const out: ProofAttempt[] = [];
   for (const a of list) {
     try {
@@ -86,7 +104,10 @@ export async function rulesProof(
       if (!r) throw e; // a network error is not a rejection
       const name = r.data?.errorName ?? (r.signature ? `unknown ${r.signature}` : "reverted");
       const args = (r.data?.args ?? []) as readonly unknown[];
-      out.push({ title: a.title, call: a.call, result: "rejected", error: name, args: args.map(String), meaning: meaning(name, args, t.symbol) });
+      out.push({
+        title: a.title, call: a.call, result: "rejected", error: name, args: args.map(String), meaning: meaning(name, args, t.symbol),
+        ...(a.call.includes("transferFrom") ? { evidence: transferEvidence } : {}),
+      });
     }
   }
   return out;

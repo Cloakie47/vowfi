@@ -141,7 +141,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     ? { level: "pass", code: "creator_wallet", text: "Creator wallet holds no tokens outside the vault." }
     : { level: creatorPct > 5 ? "warn" : "info", code: "creator_wallet", text: `Creator wallet holds ${tok(d.creatorHeld)} ${d.symbol} (${creatorPct}% of circulating) outside the plan.` });
   if (h.topWalletPctOfCirculating > 20) {
-    r.push({ level: "warn", code: "concentration", text: `Largest wallet holds ${h.topWalletPctOfCirculating}% of circulating supply.` });
+    r.push({ level: "warn", code: "concentration", text: `Largest wallet holds ${h.topWalletPctOfCirculating}% of circulating supply (${tok(h.topWalletBalance)} of ${tok(h.circulating)} ${d.symbol}). Circulating means total supply minus burned tokens, so it includes the Uniswap pool and the creator vault; those contracts, the burn address and Vowfi and Uniswap contracts are never counted as the largest wallet.` });
   }
   r.push({ level: "info", code: "unknown_wallets", text: "Wallets the creator never used here cannot be identified by anyone; check the holder list." });
 
