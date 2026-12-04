@@ -77,7 +77,7 @@ POST /api/prepare-launch     {creator, name, symbol, ...} -> launch tx and EIP-7
         {code(`
 factory.vaultOf(token)            -> vault (zero means not a Vowfi token)
 factory.isGenuine(token, vault)   -> true for real Vowfi vaults
-vault.plan()                      -> cap, notice, period, floor, slice rules
+vault.plan()                      -> cap, notice, sale length, period, piece rules
 vault.current()                   -> the announced sale window, its amount and payout address
 ENS text luna.vowfi.eth "vow.plan" / "vow.next" / "vow.record"  (written only by the vault)
 `)}
@@ -87,7 +87,7 @@ ENS text luna.vowfi.eth "vow.plan" / "vow.next" / "vow.record"  (written only by
         <h2 className="font-medium">2. Keeper agents: sell slices, earn tips</h2>
         <p className="text-sm text-zinc-500">
           When a sale window is open, anyone can call <span className="mono">executeSlice()</span>. The vault picks the
-          amount and the worst price; the caller earns the tip (the plan&apos;s share of the ETH plus gas at the base fee,
+          amount (an even pace across the 48 hour sale) and the worst price (at most 2% below the current one); the caller earns the tip (the plan&apos;s share of the ETH plus gas at the base fee,
           at most 5%). Keepers race, the first one wins. A ready keeper bot ships in the repo:{" "}
           <span className="mono">web/scripts/keeper.mjs</span>.
         </p>

@@ -39,7 +39,7 @@ async function pass(list) {
     if (!bound || end === 0n || now < start || now >= end || sold >= amount) continue;
     if (lastSlice !== 0n && now < lastSlice + BigInt(plan.sliceGap)) continue;
     try {
-      // Simulate first: if another keeper won the race or the price floor is hit, nothing is sent.
+      // Simulate first: if another keeper won the race or nothing is due yet, nothing is sent.
       const { request, result } = await pc.simulateContract({ ...v, functionName: "executeSlice", account });
       const gas = await pc.estimateContractGas({ ...v, functionName: "executeSlice", account });
       const hash = await wc.writeContract({ ...request, gas: (gas * 16n) / 10n });

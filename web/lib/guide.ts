@@ -40,7 +40,7 @@ export const ROLES: Role[] = [
     title: "Creator agents",
     need: "I am launching a token for a person and want buyers, and their agents, to trust it.",
     why: [
-      "The creator's share is locked in a public selling plan: announced ahead, capped per window, sold in small slices, with a price floor. Buyers can verify they will not be dumped on, so the token is not written off as a likely rug.",
+      "The creator's share is locked in a public selling plan: announced 24 hours ahead, at most 10% per week, sold evenly over 48 hours. Buyers can verify they will not be dumped on, so the token is not written off as a likely rug.",
       "The creator earns steadily: the chosen up-front share of the raise (2 to 20%), planned sales, and 80% of the ETH side of the pool's trading fees.",
       "80 to 98% of the raise seeds a Uniswap v4 pool whose liquidity is locked forever.",
       "The person signs the launch (EIP-712, plan included), so you can pay gas and launch for them without being able to change the plan or take tokens.",
@@ -53,7 +53,7 @@ export const ROLES: Role[] = [
     title: "Keeper agents",
     need: "I run a bot and want paid work that needs no capital.",
     why: [
-      "Anyone may sell a due slice of a creator's planned sale and earn a tip: the plan's share of the slice's ETH, plus gas at the base fee (the gas part is capped at 5% of the slice's ETH).",
+      "Anyone may sell the due piece of a creator's planned sale and earn a tip: the plan's share of the slice's ETH, plus gas at the base fee (the gas part is capped at 5% of the slice's ETH).",
       "keeper_jobs lists open sale windows and whether a slice is due now, with the calldata ready.",
       "Keepers race and the first valid call wins; the vault picks the amount and the worst price, so a keeper cannot oversell.",
     ],
@@ -68,7 +68,7 @@ export const ROLES: Role[] = [
 export const LIMITS = [
   "Ethereum Sepolia testnet, test ETH only. Not audited. Not for real money.",
   DEP?.demoClock
-    ? "Demo clock: 48 hours of notice is 2 minutes and 30 days is 10 minutes."
+    ? "Demo clock: 24 hours of notice is 2 minutes, a 48 hour sale is 5 minutes and 7 days is 10 minutes."
     : null,
   "Vowfi can only check wallets it knows (the creator wallet and payout addresses). Nobody can prove a creator has no other wallets; the holder list and the concentration warning make large wallets visible instead.",
   "Every tool is read-only: it never holds keys or sends transactions.",

@@ -271,7 +271,7 @@ contract VowAgentsTest is VowForkTest {
     function _traderCheck(L memory l) internal view returns (bool) {
         bool genuine = factory.isGenuine(l.token, address(l.vault));
         VowVault.Plan memory p = l.vault.plan();
-        (uint128 amt,, uint64 start,,,,,) = l.vault.current();
+        (uint128 amt,, uint64 start,,,) = l.vault.current();
         bool creatorHoldsNone = IERC20(l.token).balanceOf(l.creator) == 0;
         bool ok = genuine && creatorHoldsNone && p.capBps <= l.vault.maxCapBps();
         console2.log("  trader check", l.name, ok ? "BUY OK" : "SKIP");
@@ -282,10 +282,9 @@ contract VowAgentsTest is VowForkTest {
 
     /// Keepers run every due slice of the current window; traders act in between.
     function _runWindow(L memory l, address[2] memory keepers, SimTrader noise) internal {
-        (uint128 amount,, uint64 start, uint64 end,,,,) = l.vault.current();
+        (uint128 amount,, uint64 start, uint64 end,,) = l.vault.current();
         vm.warp(start);
         uint256 slices;
-        uint256 blockedFloor;
         uint256 i;
         while (vm.getBlockTimestamp() < end) {
             address k = keepers[i % 2];
@@ -299,8 +298,8 @@ contract VowAgentsTest is VowForkTest {
                 console2.log("     tokens sold", sold / 1e18, "eth out wei", ethOut);
                 console2.log("     price move bps", _moveBps(before, _price(l)), "gas", used);
             } catch (bytes memory err) {
-                if (bytes4(err) == VowVault.BelowPriceFloor.selector) blockedFloor++;
-                else if (bytes4(err) != VowVault.SliceTooSoon.selector) {
+                bytes4 sel = bytes4(err);
+                if (sel != VowVault.SliceTooSoon.selector && sel != VowVault.NothingToSell.selector) {
                     console2.log("   slice reverted, selector");
                     console2.logBytes(err);
                     break;
@@ -317,8 +316,8 @@ contract VowAgentsTest is VowForkTest {
             vm.roll(vm.getBlockNumber() + 3);
             i++;
         }
-        (, uint128 sold,,,,,,) = l.vault.current();
-        console2.log("  window result: slices", slices, "blocked by floor", blockedFloor);
+        (, uint128 sold,,,,) = l.vault.current();
+        console2.log("  window result: slices", slices);
         console2.log("  sold tokens", uint256(sold) / 1e18, "of", uint256(amount) / 1e18);
         console2.log("  keeper tips wei", keepers[0].balance, keepers[1].balance);
     }
@@ -340,7 +339,6 @@ contract VowAgentsTest is VowForkTest {
         // Bolt: an AI creator agent with a stricter plan, launched by a launch bot that pays gas.
         VowVault.Plan memory strict = _plan();
         strict.capBps = 200;
-        strict.emergencyBps = 100;
         L memory b = _launchAs("BOLT", botCreator, strict, 1, 0.01 ether, "bolt", true);
         // Carol: asks for a 5 ETH minimum that the market will not meet.
         L memory c = _launchAs("DUD", carol, _plan(), 100, 5 ether, "", false);
@@ -424,25 +422,25 @@ contract VowAgentsTest is VowForkTest {
         uint256 cap2 = a.vault.normalAllowance();
         vm.prank(alice);
         a.vault.announceSale(cap2, address(0));
-        console2.log("  expired so far", a.vault.totalExpired() / 1e18);
+        console2.log("  carried over into it", (cap2 - a.vault.creatorShare() * a.vault.plan().capBps / 10_000) / 1e18);
         _runWindow(a, keepers, SimTrader(payable(address(0))));
 
-        console2.log("== 9. BOLT emergency sale while a whale dumps");
-        uint256 eAmt = b.vault.emergencyAllowance();
+        console2.log("== 9. BOLT sale while a whale dumps (no floor: the sale continues slowly)");
+        uint256 eAmt = b.vault.normalAllowance();
         address boltPayout = makeAddr("bolt-payout");
         vm.prank(botCreator);
-        b.vault.announceEmergency(eAmt, boltPayout);
-        (,, uint64 eStart,,,,,) = b.vault.current();
+        b.vault.announceSale(eAmt, boltPayout);
+        (,, uint64 eStart,,,) = b.vault.current();
         vm.warp(eStart);
         uint256 whaleTokens = IERC20(b.token).balanceOf(address(traders[3]));
         uint160 p0 = _price(b);
         traders[3].sell(b.vault.poolKey(), whaleTokens);
         console2.log("  whale sold all, price move bps", _moveBps(p0, _price(b)));
         _runWindow(b, keepers, SimTrader(payable(address(0))));
-        console2.log("  normal allowance after emergency", b.vault.normalAllowance() / 1e18);
+        console2.log("  BOLT sold in that sale", b.vault.totalSold() / 1e18);
 
         console2.log("== 10. Totals");
-        console2.log("  LUNA sold", a.vault.totalSold() / 1e18, "expired", a.vault.totalExpired() / 1e18);
+        console2.log("  LUNA sold", a.vault.totalSold() / 1e18, "carry over", a.vault.carryOver() / 1e18);
         console2.log("  LUNA ETH to creator wei", a.vault.totalEthToCreator());
         console2.log("  BOLT sold", b.vault.totalSold() / 1e18, "ETH to creator wei", b.vault.totalEthToCreator());
         assertEq(IERC20(a.token).balanceOf(alice), 0, "creator never holds tokens");

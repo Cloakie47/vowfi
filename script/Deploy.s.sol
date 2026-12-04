@@ -28,17 +28,12 @@ contract Deploy is Script {
 
     function limits(bool demo) public pure returns (VowVault.Plan memory) {
         return VowVault.Plan({
-            capBps: 500,
-            emergencyBps: 200,
-            floorBps: 1000,
-            sliceBps: 2500,
+            capBps: 1000,
             impactBps: 200,
             tipBps: 10,
-            notice: demo ? 120 : 48 hours,
-            window: demo ? 300 : 72 hours,
-            period: demo ? 600 : 30 days,
-            emergencyNotice: demo ? 30 : 6 hours,
-            emergencyPeriod: demo ? 1800 : 90 days,
+            notice: demo ? 120 : 24 hours,
+            window: demo ? 300 : 48 hours,
+            period: demo ? 600 : 7 days,
             sliceGap: demo ? 30 : 1 hours,
             loosenDelay: demo ? 600 : 30 days
         });

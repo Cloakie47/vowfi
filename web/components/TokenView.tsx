@@ -10,7 +10,7 @@ import { ccaAbi, lbpStrategyAbi } from "@/lib/abis-extra";
 import { DEP, EXPLORER, PRICE_UNIT } from "@/lib/config";
 import { duration, eth, pct, q96ToEth, short, sqrtToEthPerToken, tokens } from "@/lib/format";
 import { loadHolders } from "@/lib/holders";
-import { type TokenData, bidHints, findLockedPosition, loadToken, myBids, sellableBeforeFloor, stageOf } from "@/lib/vow";
+import { type TokenData, bidHints, findLockedPosition, loadToken, myBids, maxPerPiece, stageOf } from "@/lib/vow";
 import { Avatar, Bar, StageTag } from "./ui";
 import { useTx } from "@/lib/useTx";
 import { prepareBuy, routerAbi } from "@/lib/buy";
@@ -59,7 +59,7 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
   if (!q.data) return <>{top}<p className="text-zinc-500">This token was not launched with Vowfi.</p></>;
   const d = q.data;
   const refresh = () => void q.refetch();
-  const sales = d.history.announced.length + d.history.slices.length + d.history.expired.length;
+  const sales = d.history.announced.length + d.history.slices.length + d.history.closed.length;
   const stg = stageOf(d.poolBound, d.current, d.block.timestamp);
 
   return (
@@ -219,7 +219,7 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   const now = d.block.timestamp;
   const live = w.end !== 0n && now >= w.start && now < w.end;
   const nextSliceAt = w.lastSlice === 0n ? w.start : w.lastSlice + BigInt(d.plan.sliceGap);
-  const canSlice = live && now >= nextSliceAt && w.sold < w.amount;
+  const canSlice = live && now >= nextSliceAt && w.sold < w.amount && d.sellableNow > 0n;
   return (
     <div className="space-y-4">
       <h2 className="text-sm font-semibold">Creator vault</h2>
@@ -227,14 +227,14 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
         <Stat label="Allocation" value={tokens(d.allocation, 0)} />
         <Stat label="In vault now" value={tokens(d.held, 0)} />
         <Stat label="Sold so far" value={tokens(d.totalSold, 0)} />
-        <Stat label="Expired unsold" value={tokens(d.totalExpired, 0)} />
+        <Stat label="Carried over to next sale" value={tokens(d.carryOver, 0)} />
         <Stat label="Burned (unsold at launch)" value={tokens(d.totalBurned, 0)} />
         <Stat label="ETH paid to creator" value={eth(d.totalEthToCreator)} />
       </div>
       {w.end !== 0n && (
         <div className="rounded-lg border border-zinc-200 p-4 space-y-2 text-sm">
           <div className="flex flex-wrap gap-6">
-            <Stat label={w.emergency ? "Emergency sale" : "Sale window"} value={`${tokens(w.amount, 0)} ${d.symbol}`} />
+            <Stat label="Sale" value={`${tokens(w.amount, 0)} ${d.symbol}`} />
             <Stat label="Sold" value={tokens(w.sold, 0)} />
             <Stat
               label="Status"
@@ -248,15 +248,17 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
             />
             <Stat label="ETH goes to" value={<span className="mono">{short(w.payTo)}</span>} />
           </div>
-          {d.pool && now < w.end && (() => {
-            const can = sellableBeforeFloor(d.pool.liquidity, d.pool.sqrtP, w.maxSqrtPriceX96);
-            const left = w.amount - w.sold;
-            const share = left > 0n ? Number((can * 10_000n) / left) / 100 : 100;
+          {now < w.end && (() => {
+            const length = w.end - w.start;
+            const perHour = length > 0n ? (w.amount * 3600n) / length : 0n;
+            const piece = d.pool ? maxPerPiece(d.pool.liquidity, d.pool.sqrtP, d.plan.impactBps) : null;
             return (
               <p className="text-xs text-zinc-500">
-                At today&apos;s pool depth about {tokens(can < left ? can : left, 0)} {d.symbol} can sell before the{" "}
-                {pct(d.plan.floorBps)} price floor stops this window
-                {can < left ? ` (${share.toFixed(1)}% of what is left). New buyers raise this.` : " (all of it)."}
+                Sold evenly over {duration(length)}: about {tokens(perHour, 0)} {d.symbol} per hour, never ahead of
+                that pace. Each piece moves the price at most {pct(d.plan.impactBps)}
+                {piece !== null ? ` (about ${tokens(piece, 0)} ${d.symbol} per piece at today's depth)` : ""}. What does
+                not sell carries over to the creator&apos;s next sale.
+                {live && ` Due now: ${tokens(d.sellableNow, 0)} ${d.symbol}.`}
               </p>
             );
           })()}
@@ -265,10 +267,10 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
               <button className="btn" disabled={!canSlice || tx.busy} onClick={() => tx.send("Sell slice", {
                 address: d.vault, abi: vowVaultAbi, functionName: "executeSlice",
               })}>
-                Sell next slice and earn the tip
+                Sell the next piece and earn the tip
               </button>
               {!canSlice && now < nextSliceAt && (
-                <span className="text-xs text-zinc-500">Next slice in {duration(nextSliceAt - now)}</span>
+                <span className="text-xs text-zinc-500">Next piece in {duration(nextSliceAt - now)}</span>
               )}
               <span className="text-xs text-zinc-500">
                 Anyone can do this. Tip: {pct(d.plan.tipBps)} of the ETH plus the keeper&apos;s gas at the base fee (at most 5%).
@@ -563,9 +565,9 @@ function CreatorPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   const payToArg = (payTo.trim() || zeroAddress) as Address;
   const payToOk = !payTo.trim() || isAddress(payTo.trim());
 
-  const announce = (emergency: boolean) =>
-    tx.send(emergency ? "Emergency sale" : "Announce sale", {
-      address: d.vault, abi: vowVaultAbi, functionName: emergency ? "announceEmergency" : "announceSale",
+  const announce = () =>
+    tx.send("Announce sale", {
+      address: d.vault, abi: vowVaultAbi, functionName: "announceSale",
       args: [parseUnits(amount || "0", 18), payToArg],
     });
 
@@ -577,9 +579,10 @@ function CreatorPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
       ) : (
         <div className="space-y-3">
           <p className="text-sm text-zinc-500">
-            Available for the next window: <b>{tokens(d.normalAllowance, 0)}</b> {d.symbol}.
-            {waiting && ` Next window can be announced in ${duration(nextAt - now)}.`}
-            {windowOpen && " A window is open now."}
+            Available for your next sale: <b>{tokens(d.normalAllowance, 0)}</b> {d.symbol}
+            {d.carryOver > 0n && ` (includes ${tokens(d.carryOver, 0)} carried over)`}.
+            {waiting && ` Next sale can be announced in ${duration(nextAt - now)}.`}
+            {windowOpen && " A sale is running now."} Holding is fine: nothing forces you to sell.
           </p>
           <div className="flex flex-wrap items-end gap-3">
             <label className="space-y-1">
@@ -597,22 +600,19 @@ function CreatorPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
             </label>
           </div>
           <div className="flex flex-wrap gap-3">
-            <button className="btn" disabled={tx.busy || !amount || !payToOk || windowOpen || waiting} onClick={() => announce(false)}>
-              Announce sale ({duration(d.plan.notice)} notice)
-            </button>
-            <button className="btn-ghost" disabled={tx.busy || !amount || !payToOk || windowOpen} onClick={() => announce(true)}>
-              Emergency sale (max {tokens(d.emergencyAllowance, 0)}, {duration(d.plan.emergencyNotice)} notice)
+            <button className="btn" disabled={tx.busy || !amount || !payToOk || windowOpen || waiting} onClick={announce}>
+              Announce sale ({duration(d.plan.notice)} notice, sold over {duration(d.plan.window)})
             </button>
           </div>
           <p className="text-xs text-zinc-500">
-            The payout address is public and fixed for this window. Sale ETH can then move to a private balance (planned:
+            The payout address is public and fixed for this sale. Sale ETH can then move to a private balance (planned:
             Fairblock confidential USDC).
           </p>
         </div>
       )}
       <div className="flex flex-wrap items-end gap-3 border-t border-zinc-200 pt-4">
         <label className="space-y-1">
-          <span className="label">New cap, % per window</span>
+          <span className="label">New cap, % per sale</span>
           <input className="input w-32" placeholder={String(d.plan.capBps / 100)} value={cap} onChange={(e) => setCap(e.target.value)} />
         </label>
         <button className="btn-ghost" disabled={tx.busy || !cap} onClick={() => tx.send("Tighten", {
@@ -642,15 +642,15 @@ function History({ d }: { d: TokenData }) {
   const rows = [
     ...d.history.announced.map((e) => ({
       block: e.blockNumber, key: `${e.transactionHash}-a`, tx: e.transactionHash,
-      text: `${e.args.emergency ? "Emergency sale" : "Sale"} #${e.args.windowId} announced: ${tokens(e.args.amount, 0)} ${d.symbol}, ETH to ${short(e.args.payTo)}`,
+      text: `Sale #${e.args.windowId} announced: ${tokens(e.args.amount, 0)} ${d.symbol}, ETH to ${short(e.args.payTo)}`,
     })),
     ...d.history.slices.map((e) => ({
       block: e.blockNumber, key: `${e.transactionHash}-s`, tx: e.transactionHash,
-      text: `Slice sold: ${tokens(e.args.tokensSold, 0)} ${d.symbol} for ${eth(e.args.ethToCreator)} to ${short(e.args.payTo)}, keeper ${short(e.args.keeper)} tipped ${eth(e.args.tip, 6)}`,
+      text: `Piece sold: ${tokens(e.args.tokensSold, 0)} ${d.symbol} for ${eth(e.args.ethToCreator)} to ${short(e.args.payTo)}, keeper ${short(e.args.keeper)} tipped ${eth(e.args.tip, 6)}`,
     })),
-    ...d.history.expired.map((e) => ({
+    ...d.history.closed.map((e) => ({
       block: e.blockNumber, key: `${e.transactionHash}-x`, tx: e.transactionHash,
-      text: `Window #${e.args.windowId} closed: ${tokens(e.args.unsold, 0)} unsold tokens expired`,
+      text: `Sale #${e.args.windowId} closed: ${tokens(e.args.sold, 0)} sold, ${tokens(e.args.carriedOver, 0)} carried over to the next sale`,
     })),
   ].sort((x, y) => Number(y.block - x.block));
   return (
