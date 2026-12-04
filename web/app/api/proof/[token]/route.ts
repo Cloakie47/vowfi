@@ -28,8 +28,8 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/proof/[token]">
     const rejected = attempts.filter((a) => a.result === "rejected").length;
     return json({
       token, vault, creator, ens: r.ens?.name ?? null,
-      summary: `${rejected} of ${attempts.length} attempts to break the plan were rejected by the contracts.`,
-      note: "Simulated with eth_call from the creator's own address on Ethereum Sepolia; nothing was sent.",
+      summary: `${rejected} of ${attempts.length} live enforcement tests rejected by the contracts.`,
+      note: "Five specific attempts to break the plan, simulated with eth_call from the creator's own address on Ethereum Sepolia; nothing was sent. They show these five rules hold; they are not proof that no other attack exists.",
       attempts,
     });
   } catch (e) {

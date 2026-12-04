@@ -177,7 +177,7 @@ function SafetyCard({ d }: { d: TokenData }) {
         <Check ok={d.genuine}>Vault deployed by the Vowfi factory for this token</Check>
         <Check ok={true}>Vault has no owner, no withdraw and no upgrade function</Check>
         <Check ok={within}>Plan is within the safe limits</Check>
-        <Check ok={true}>Pool liquidity is locked forever</Check>
+        <Check ok={true}>Pool LP position is locked: no withdraw, only fee collection</Check>
         <Check ok={d.held <= d.allocation - d.totalSold}>
           Vault holds only the creator share ({tokens(d.held, 0)} {d.symbol}); {tokens(d.totalBurned, 0)} unsold tokens burned
         </Check>
@@ -220,7 +220,7 @@ function RulesProof({ d }: { d: TokenData }) {
   return (
     <div className="mt-4 rounded-xl border-2 border-red-200 bg-red-50/40 p-4">
       <div className="mb-1 flex items-center justify-between">
-        <span className="text-sm font-semibold">What happens if the creator tries to break the plan</span>
+        <span className="text-sm font-semibold">Five live enforcement tests</span>
         {q.data && (
           <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${rejected === q.data.length ? "bg-red-600 text-white" : "bg-amber-100 text-amber-800"}`}>
             {rejected} of {q.data.length} rejected by the contracts
@@ -228,7 +228,8 @@ function RulesProof({ d }: { d: TokenData }) {
         )}
       </div>
       <p className="mb-3 text-xs text-zinc-500">
-        Each attempt is simulated live from the creator&apos;s own address on Sepolia. Nothing is sent. Run it yourself:{" "}
+        Five specific attempts to break the plan, simulated live from the creator&apos;s own address on Sepolia (nothing is
+        sent). They show these five rules hold; they are not proof that no other attack exists. Run them yourself:{" "}
         <span className="mono">node scripts/rules-proof.mjs {d.ensName || d.token}</span>
       </p>
       {q.isLoading && <p className="text-sm text-zinc-500">Asking the contracts...</p>}
@@ -244,6 +245,7 @@ function RulesProof({ d }: { d: TokenData }) {
             </div>
             <div className="mono mt-0.5 text-xs text-zinc-400">{a.call}</div>
             {a.meaning && <div className="mt-1 text-xs text-zinc-700">{a.meaning}</div>}
+            {a.evidence && <div className="mt-1 text-xs text-zinc-500">{a.evidence}</div>}
           </li>
         ))}
       </ul>

@@ -42,7 +42,7 @@ export const ROLES: Role[] = [
     why: [
       "The creator's share is locked in a public selling plan: announced 24 hours ahead, at most 10% per week, sold evenly over 48 hours. Buyers can verify how fast the creator is allowed to sell before they buy, so the token is not written off as a likely rug.",
       "The creator earns steadily: the chosen up-front share of the raise (2 to 20%), planned sales, and 80% of the ETH side of the pool's trading fees.",
-      "80 to 98% of the raise seeds a Uniswap v4 pool whose liquidity is locked forever.",
+      "80 to 98% of the raise seeds a Uniswap v4 pool whose LP position is held by a lock with no withdraw function (trading fees can still be collected).",
       "The person signs the launch (EIP-712, plan included), so you can pay gas and launch for them without being able to change the plan or take tokens.",
     ],
     steps: [{ tool: "prepare_launch", does: "a launch transaction, or EIP-712 typed data for the creator to sign and any relayer to send" }],
