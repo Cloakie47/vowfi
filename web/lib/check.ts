@@ -120,7 +120,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
       ? `Uniswap auction running, ${a.endBlock - d.block.number} blocks left; everyone pays the same clearing price.`
       : a && !a.graduated ? "Auction missed its minimum raise: bidders can take their ETH back." : "Auction ended; the pool is not created yet." });
   } else {
-    r.push({ level: "pass", code: "liquidity_locked", text: "Uniswap v4 pool liquidity is held forever by the Vowfi lock." });
+    r.push({ level: "pass", code: "liquidity_locked", text: "The Uniswap v4 LP position is held by the Vowfi lock, which has no function to withdraw it or move the NFT; it can only collect trading fees." });
     if (d.fees?.hooked) {
       r.push({ level: "pass", code: "vow_hook", text: `Pool uses VowHook: only Uniswap's launcher could create it; buys pay ${d.fees.buyFeeBps / 100}%, and selling pays more while a creator sale is announced or running (now ${d.fees.sellFeeBps / 100}%).` });
     }

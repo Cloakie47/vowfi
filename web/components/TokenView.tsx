@@ -177,7 +177,7 @@ function SafetyCard({ d }: { d: TokenData }) {
         <Check ok={d.genuine}>Vault deployed by the Vowfi factory for this token</Check>
         <Check ok={true}>Vault has no owner, no withdraw and no upgrade function</Check>
         <Check ok={within}>Plan is within the safe limits</Check>
-        <Check ok={true}>Pool liquidity is locked forever</Check>
+        <Check ok={true}>Pool LP position is locked: no withdraw, only fee collection</Check>
         <Check ok={d.held <= d.allocation - d.totalSold}>
           Vault holds only the creator share ({tokens(d.held, 0)} {d.symbol}); {tokens(d.totalBurned, 0)} unsold tokens burned
         </Check>

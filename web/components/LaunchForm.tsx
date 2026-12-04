@@ -167,7 +167,7 @@ export function LaunchForm() {
               </>
             );
           })()}
-          {100 - upfront}% of the raise goes into a Uniswap v4 pool whose liquidity is locked forever; less up front
+          {100 - upfront}% of the raise goes into a Uniswap v4 pool whose LP position can never be withdrawn; less up front
           means a deeper pool, so plan sales sell more per window. Your own wallet may buy at most 5% of the auction.
           If the minimum is not met, bidders get their ETH back.
         </p>

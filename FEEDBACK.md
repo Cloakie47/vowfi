@@ -5,7 +5,7 @@ Vowfi launches creator tokens through the Uniswap Liquidity Launcher (CCA auctio
 ## What worked well
 
 - **CCA as a fair launch.** One clearing price per block for everyone is exactly what a creator token needs. The bid validation hook let our factory cap the creator's own wallet at 5% of the auction without forking anything (`src/VowFactory.sol`, `validate`).
-- **LBP strategy migration.** Raised ETH moving into a v4 pool automatically, with the LP position minted to a contract we choose, let us lock liquidity forever with a tiny contract (`src/VowLiquidityLock.sol`).
+- **LBP strategy migration.** Raised ETH moving into a v4 pool automatically, with the LP position minted to a contract we choose, let us lock the position in a tiny contract that has no function to withdraw it (`src/VowLiquidityLock.sol`).
 - **v4 hooks with dynamic fees.** `beforeSwap` returning an override fee let us charge 2% on sells only while a creator sale is announced or running, by reading the vault's state live (`src/VowHook.sol`, `feeFor`).
 - **PoolManager unlock and swap.** The vault sells its plan pieces straight into its own pool with a hard price limit, no router needed (`src/VowVault.sol`, `executeSlice` and `unlockCallback`).
 - **V4Quoter plus Universal Router.** Gave agents an exact quote and a ready transaction for the exact Vowfi pool (`web/lib/buy.ts`).
