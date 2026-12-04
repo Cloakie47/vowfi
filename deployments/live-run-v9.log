@@ -1,0 +1,55 @@
+(node:15708) [MODULE_TYPELESS_PACKAGE_JSON] Warning: Module type of file:///C:/Users/Cloakie/Documents/Vowfi/web/lib/abis.ts is not specified and it doesn't parse as CommonJS.
+Reparsing as ES module because module syntax was detected. This incurs a performance overhead.
+To eliminate this warning, add "type": "module" to C:\Users\Cloakie\Documents\Vowfi\web\package.json.
+(Use `node --trace-warnings ...` to show where the warning was created)
+LUNA auction 0x3C0719807cF03dB374cbb87c776c39365FF99DAC ends 12268585; BOLT auction 0x064C106F321fbdBd98b253b58024736995C3C50d ends 12268588
+== Bidder agents
+  BIDDER_1 bids 0.3 ETH on LUNA at max 3 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_2 bids 0.3 ETH on LUNA at max 2 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_1 bids 0.05 ETH on BOLT at max 5 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_3 bids 0.1 ETH on BOLT at max 20 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+== Creator agent buys in its own auction (wallet cap 5% of the auction)
+  LUNA creator wallet may bid up to 0.024999999999999999 ETH
+  CREATOR_A bids 0.014999999999999999 ETH on LUNA at max 3 steps: ok gas 1754023
+  CREATOR_A bids 0.014999999999999999 ETH on LUNA (over the cap, must fail) at max 3 steps: FAILED The contract function "submitBid" reverted with the following signature:
+  BIDDER_3 bids 0.2 ETH on LUNA at max 10 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+  BIDDER_2 bids 0.05 ETH on BOLT at max 3 steps: ok gas 1641507
+  BIDDER_4 bids 0.2 ETH on LUNA at max 2 steps: FAILED The total cost (gas * gas fee + value) of executing this transaction exceeds the balance of the account.
+== Auctions end
+LUNA auction: graduated false, raised 0.014999999999999998 ETH, clearing 1 steps
+  CREATOR_A bid #0 (0.014999999999999999 ETH, max 3): exitBid ok ; refund ~0.014999971546914838 ETH; holds 0 tokens
+  LUNA pool created by keeper: ok gas 229346 tx 0x2728847a1be71819c31260382025bf9942c75898dedb6ee956fea46c25014cd5
+  LUNA locked LP position NFT #undefined
+  LUNA vault bound to pool: FAILED Cannot convert undefined to a BigInt
+  LUNA auction unsold 0; creator keeps 10000000 of 10000000
+  LUNA burned 0 tokens; vault holds 50000000 (the creator share)
+BOLT auction: graduated false, raised 0.05 ETH, clearing 1 steps
+  BIDDER_2 bid #0 (0.05 ETH, max 3): exitBid ok ; refund ~0.04999996942764487 ETH; holds 0 tokens
+  BOLT pool created by keeper: ok gas 229346 tx 0xd685f75e7f5067517dc370c91f8b86cfc01a28e5125f1247bbc89d656a1b1035
+  BOLT locked LP position NFT #undefined
+  BOLT vault bound to pool: FAILED Cannot convert undefined to a BigInt
+  BOLT auction unsold 0; creator keeps 10000000 of 10000000
+  BOLT burned 0 tokens; vault holds 50000000 (the creator share)
+== Creator agents
+  LUNA creator up-front share released: The contract function "releaseProceeds" reverted.
+  LUNA creator tries to sell over the cap: refused (The contract function "announceSale" reverted.)
+  LUNA non-creator tries to announce: refused
+  LUNA announces 1000000 tokens to fresh payout 0x042b982994b882FE7C0fd24FA870cD3A1420a521: FAILED The contract function "announceSale" reverted.
+  BOLT creator up-front share released: The contract function "releaseProceeds" reverted.
+  BOLT creator tries to sell over the cap: refused (The contract function "announceSale" reverted.)
+  BOLT non-creator tries to announce: refused
+  BOLT announces 1000000 tokens to fresh payout 0xbaC47400e1aae681F9FD85699e0b1051cBC67987: FAILED The contract function "announceSale" reverted.
+  keeper tries to sell during the notice period: refused
+== Keeper agents
+LUNA window: 0 tokens, opens 0, closes 0
+BOLT window: 0 tokens, opens 0, closes 0
+LUNA after window: sold 0 tokens, ETH to creator so far 0
+BOLT after window: sold 0 tokens, ETH to creator so far 0
+  LUNA payout address received 0.043861949486756845 ETH
+  BOLT payout address received 0.02312952087671954 ETH
+== Trading fees from the locked liquidity (anyone can collect: ETH to the creator, tokens burned)
+  LUNA collectFees: FAILED The contract function "collectFees" reverted with the following reason:; ETH to creator 0, tokens burned 0
+  BOLT collectFees: FAILED The contract function "collectFees" reverted with the following reason:; ETH to creator 0, tokens burned 0
+  KEEPER_1 balance 0.150010317997227616 ETH
+  KEEPER_2 balance 0.150032000804900111 ETH
+written deployments/live-run-latest.txt
