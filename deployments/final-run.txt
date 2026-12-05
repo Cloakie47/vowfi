@@ -1,0 +1,18 @@
+HODL auction 0x360aA4B5d68D39c4B75264d3f8666bf985d1A50C ends at block 12274495
+== Bidder agents bid on HODL
+  BIDDER_1 bids 0.05 ETH on HODL at max 2 steps: ok gas 1641507
+  BIDDER_2 bids 0.04 ETH on HODL at max 3 steps: ok gas 1348402
+  HODL creator wallet may bid up to 0.005249999999999999 ETH
+  CREATOR_A bids 0.002624999999999999 ETH on HODL (creator, within its 5% cap) at max 2 steps: ok gas 1043130
+  CREATOR_A bids 0.005249999999999999 ETH on HODL (creator, over its 5% cap, must fail) at max 2 steps: FAILED The contract function "submitBid" reverted with the following signature:
+== Creator agents try to sell the other tokens
+  NOVA: CREATOR_A tries to sell everything (9020000): refused (The contract function "announceSale" reverted.)
+  NOVA: CREATOR_A announces 1020000 under the plan: ok gas 349454 tx 0x1acec0259a2d04a22471d35d4d823d2a6d62040f06bda87d67326b5f12156001
+  FLUX: CREATOR_B tries to sell everything (3656000.000000000000002029): refused (The contract function "announceSale" reverted.)
+  FLUX: CREATOR_B announces 456000.000000000000000252 under the plan: ok gas 349431 tx 0x9befc8945969bff776a239b337e6059a152cca21ac61f6929d590a824afd1b9f
+  BOLT: CREATOR_B tries to sell everything (1): refused (The contract function "announceSale" reverted.)
+  BOLT: CREATOR_B announces 1000000 under the plan: refused (The contract function "announceSale" reverted.)
+  LUNA: CREATOR_A tries to sell everything (1): refused (The contract function "announceSale" reverted.)
+  LUNA: CREATOR_A announces 1000000 under the plan: refused (The contract function "announceSale" reverted.)
+  keeper tries to sell NOVA during the notice period: refused
+  BIDDER_3 bids 0.06 ETH on HODL at max 6 steps: ok gas 1154854

@@ -1,6 +1,6 @@
 // Writes project profiles (description, link, picture) on the demo tokens' ENS names, from each token's
 // creator test wallet. Test wallets only: keys come from ../.env.agents (never committed, never printed).
-// Usage from web/:  node scripts/demo-profiles.mjs
+// Usage from web/:  node scripts/demo-profiles.mjs [label ...]   (no labels: all demo tokens)
 import { readFileSync } from "node:fs";
 import { createPublicClient, createWalletClient, encodeFunctionData, http, parseAbi } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -26,6 +26,11 @@ const PROFILES = {
     description: "Demo creator token on Sepolia. Only 40% of its auction sold, so the creator kept 40% of their allocation and the rest was burned. One bidder holds a large share, which the Vowfi check flags.",
     url: `${SITE}/agents`,
   },
+  hodl: {
+    avatar: `${SITE}/demo/hodl.svg`,
+    description: "Buy and hold. A 21,000,000 supply demo token launched on Sepolia for the final Vowfi test run: its auction filled, the pool was created and locked, and the creator's share sells only under the public plan.",
+    url: `${SITE}/agents`,
+  },
   luna: {
     avatar: `${SITE}/demo/luna.svg`,
     description: "Demo token whose auction failed on Sepolia. No pool was created and the creator's share was burned, so the Vowfi check returns fail.",
@@ -38,7 +43,8 @@ const ensAbi = parseAbi(["function resolverFor(string label) view returns (addre
 const vaultAbi = parseAbi(["function creator() view returns (address)", "function ensName() view returns (bytes)"]);
 const resolverAbi = parseAbi(["function setText(bytes name, string key, string value)", "function multicall(bytes[] data) returns (bytes[])"]);
 
-for (const [label, profile] of Object.entries(PROFILES)) {
+const only = process.argv.slice(2);
+for (const [label, profile] of Object.entries(PROFILES).filter(([l]) => !only.length || only.includes(l))) {
   const vault = await pc.getEnsAddress({ name: normalize(`${label}.vowfi.eth`) });
   const [creator, name, resolver] = await Promise.all([
     pc.readContract({ address: vault, abi: vaultAbi, functionName: "creator" }),

@@ -1,0 +1,34 @@
+HODL auction 0x360aA4B5d68D39c4B75264d3f8666bf985d1A50C ends at block 12274495
+== Resumed run
+  NOVA: window open or upcoming, closes 1796454072
+  FLUX: window open or upcoming, closes 1796454084
+  BOLT: window none open
+  LUNA: window none open
+== Keeper agents sell the announced pieces at the even pace
+NOVA window: 1020000 tokens, opens 1796453772, closes 1796454072
+FLUX window: 456000.000000000000000252 tokens, opens 1796453784, closes 1796454084
+  KEEPER_1 refused: Missing or invalid parameters.
+  KEEPER_2 refused: Missing or invalid parameters.
+  KEEPER_1 sold a slice, gas 539527, tx 0x52af2f6febeb5b816d1579a491c6af39a8d9d7eecaafc87e5e19733b65ef73d8
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 sold a slice, gas 519461, tx 0x745c61ba640760d57310b087ce02c93ed207aea267597dc90e32fe9071cd4079
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+NOVA after window: sold 1361926.704029688809536674 tokens, ETH to creator so far 0.189188496473792908
+  KEEPER_1 refused: The contract function "executeSlice" reverted.
+  KEEPER_2 refused: The contract function "executeSlice" reverted.
+FLUX after window: sold 511574.00344249794339013 tokens, ETH to creator so far 0.040805471363097809
+== HODL auction ends
+HODL auction: graduated true, raised 0.152624999999999998 ETH, clearing 1 steps
+  BIDDER_1 bid #0 (0.05 ETH, max 2): exitBid ok claimed; refund ~-0.000000195677449926 ETH; holds 3677915.074720704183749941 tokens
+  BIDDER_2 bid #1 (0.04 ETH, max 3): exitBid ok claimed; refund ~-0.000000195303654508 ETH; holds 2866784.349760603586071219 tokens
+  CREATOR_A bid #2 (0.002624999999999999 ETH, max 2): exitBid ok claimed; refund ~-0.000000200809949869 ETH; holds 186318.886927503920097197 tokens
+  BIDDER_3 bid #3 (0.06 ETH, max 6): exitBid ok claimed; refund ~-0.000000204911926972 ETH; holds 3768981.688591188310076674 tokens
+  HODL pool created by keeper: ok gas 1729041 tx 0x101ae0d161d015fdfcc028ad61118f4d932862172ebc21e5f228b5bc513f339a
+  HODL locked LP position NFT #42962
+  HODL vault bound to pool: ok gas 1567584
+  HODL creator up-front share released: ok
+  HODL creator keeps 2099999.999999999999999006 of 2100000; burned 730122.263716928610559105
+  KEEPER_1 balance 0.050027129099303331 ETH
+  KEEPER_2 balance 0.050038722362096258 ETH
