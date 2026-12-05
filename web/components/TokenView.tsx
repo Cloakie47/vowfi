@@ -18,6 +18,9 @@ import { vowLiquidityLockAbi } from "@/lib/abis";
 import { TxStatus } from "./TxStatus";
 import { PlanTable } from "./PlanTable";
 import { rulesProof } from "@/lib/proof";
+import { type Profile, PROFILE_KEYS } from "@/lib/vow";
+import { hasProfile, imageUrl, linkUrl, socials, validateProfile } from "@/lib/profile";
+import { encodeFunctionData, parseAbi } from "viem";
 
 export function TokenPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
@@ -67,11 +70,14 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
     <div>
       {top}
       <div className="flex items-center gap-3">
-        <Avatar symbol={d.symbol} size={40} />
+        <SafeImage src={d.profile ? imageUrl(d.profile.avatar) : null} className="h-10 w-10 rounded-full object-cover"
+          fallback={<Avatar symbol={d.symbol} size={40} />} />
         <h1 className="text-2xl font-semibold tracking-tight">
           {d.name} <span className="font-normal text-zinc-500">${d.symbol}</span>
         </h1>
       </div>
+
+      <ProjectCard d={d} onSaved={refresh} />
 
       <dl className="mt-5 grid grid-cols-[150px_minmax(0,1fr)] items-center gap-y-3 text-sm">
         <dt className="text-zinc-500">Status</dt>
@@ -249,6 +255,105 @@ function RulesProof({ d }: { d: TokenData }) {
           </li>
         ))}
       </ul>
+    </div>
+  );
+}
+
+/// A creator-supplied picture: shown only if it loads, otherwise the fallback (never a broken image).
+function SafeImage({ src, className, fallback }: { src: string | null; className: string; fallback: React.ReactNode }) {
+  const [failed, setFailed] = useState<string | null>(null);
+  if (!src || failed === src) return <>{fallback}</>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt="" referrerPolicy="no-referrer" className={className} onError={() => setFailed(src)} />;
+}
+
+const profileResolverAbi = parseAbi([
+  "function setText(bytes name, string key, string value)",
+  "function multicall(bytes[] data) returns (bytes[])",
+]);
+
+/// The creator's own project details (ENS profile records on the token's name), shown before anyone buys.
+/// Written only by the creator's wallet; Vowfi does not check them.
+function ProjectCard({ d, onSaved }: { d: TokenData; onSaved: () => void }) {
+  const { address } = useAccount();
+  const [editing, setEditing] = useState(false);
+  const isCreator = !!address && address.toLowerCase() === d.creator.toLowerCase();
+  if (!d.profile || !d.ens) return null;
+  const p = d.profile;
+  const pic = imageUrl(p.avatar);
+  const link = linkUrl(p.url);
+  const social = socials(p);
+  const empty = !hasProfile(p);
+  if (empty && !isCreator) {
+    return <p className="mt-4 text-xs text-zinc-400">The creator has not added project details yet.</p>;
+  }
+  return (
+    <div className="mt-4 rounded-xl border border-zinc-200 p-4">
+      <div className="mb-2 flex items-center justify-between">
+        <span className="text-sm font-semibold">About this project</span>
+        <span className="text-xs text-zinc-400">written by the creator, not checked by Vowfi</span>
+      </div>
+      {empty ? (
+        <p className="text-sm text-zinc-500">No project details yet. Buyers see this before they buy.</p>
+      ) : (
+        <div className="flex gap-4">
+          <SafeImage src={pic} className="h-20 w-20 shrink-0 rounded-lg object-cover" fallback={null} />
+          <div className="min-w-0 space-y-1.5 text-sm">
+            {p.description && <p className="whitespace-pre-line break-words text-zinc-700">{p.description}</p>}
+            <div className="flex flex-wrap gap-x-4 gap-y-1">
+              {link && <a className="link" href={link} target="_blank" rel="noopener noreferrer nofollow">{new URL(link).host}</a>}
+              {social.map((s) => <a key={s.href} className="link" href={s.href} target="_blank" rel="noopener noreferrer nofollow">{s.label}</a>)}
+            </div>
+          </div>
+        </div>
+      )}
+      {isCreator && !editing && (
+        <button className="btn-ghost mt-3" onClick={() => setEditing(true)}>{empty ? "Add project details" : "Edit project details"}</button>
+      )}
+      {isCreator && editing && <ProfileEditor d={d} onDone={() => { setEditing(false); onSaved(); }} />}
+    </div>
+  );
+}
+
+const PROFILE_LABELS: Record<(typeof PROFILE_KEYS)[number], string> = {
+  avatar: "Picture link (https:// or ipfs://)",
+  description: "Description",
+  url: "Project link (https://)",
+  "com.twitter": "X handle",
+  "xyz.farcaster": "Farcaster handle",
+};
+
+function ProfileEditor({ d, onDone }: { d: TokenData; onDone: () => void }) {
+  const [form, setForm] = useState<Profile>({ ...d.profile! });
+  const [err, setErr] = useState<string | null>(null);
+  const tx = useTx(onDone);
+  const changed = PROFILE_KEYS.filter((k) => form[k].trim() !== d.profile![k]);
+  function save() {
+    const v = validateProfile(form);
+    setErr(v);
+    if (v || !changed.length) return;
+    const calls = changed.map((k) => encodeFunctionData({ abi: profileResolverAbi, functionName: "setText", args: [d.ensNameRaw, k, form[k].trim()] }));
+    void tx.send("Save project details", { address: d.ens!.resolver, abi: profileResolverAbi, functionName: "multicall", args: [calls] });
+  }
+  return (
+    <div className="mt-3 space-y-2">
+      {PROFILE_KEYS.map((k) => (
+        <label key={k} className="block text-xs text-zinc-500">
+          {PROFILE_LABELS[k]}
+          {k === "description" ? (
+            <textarea className="input mt-1 w-full" rows={3} maxLength={500} value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+          ) : (
+            <input className="input mt-1 w-full" value={form[k]} onChange={(e) => setForm({ ...form, [k]: e.target.value })} />
+          )}
+        </label>
+      ))}
+      <p className="text-xs text-zinc-400">Saved on {d.ensName} in one transaction from your wallet. Only you can change these; the selling plan records stay vault-only.</p>
+      {err && <p className="text-xs text-red-600">{err}</p>}
+      <div className="flex gap-2">
+        <button className="btn" disabled={tx.busy || !changed.length} onClick={save}>Save {changed.length ? `(${changed.length})` : ""}</button>
+        <button className="btn-ghost" disabled={tx.busy} onClick={onDone}>Cancel</button>
+      </div>
+      <TxStatus s={tx} />
     </div>
   );
 }

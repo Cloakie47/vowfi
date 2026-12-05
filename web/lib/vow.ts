@@ -125,6 +125,10 @@ export async function bidHints(c: PublicClient, auction: Address, maxPrice: bigi
   return { lastFull, outbid, lastCheckpointed: list.at(-1)?.block ?? 0n };
 }
 
+/// Profile records the creator may write on the token's name (VowEns.CREATOR_KEYS). Not checked by Vowfi.
+export const PROFILE_KEYS = ["avatar", "description", "url", "com.twitter", "xyz.farcaster"] as const;
+export type Profile = Record<(typeof PROFILE_KEYS)[number], string>;
+
 export async function ensText(c: PublicClient, label: string, dns: `0x${string}`, keys: string[]) {
   const resolver = await c.readContract({
     address: DEP!.ens,
@@ -294,13 +298,16 @@ export async function loadToken(c: PublicClient, token: Address) {
 
   const ensName = dnsDecode(ensNameRaw);
   const label = ensName ? ensName.split(".")[0] : "";
-  const ens = label ? await ensText(c, label, ensNameRaw, ["vow.plan", "vow.next", "vow.record", "vow.vault"]) : null;
+  const VOW_KEYS = ["vow.plan", "vow.next", "vow.record", "vow.vault"];
+  const all = label ? await ensText(c, label, ensNameRaw, [...VOW_KEYS, ...PROFILE_KEYS]) : null;
+  const ens = all ? { resolver: all.resolver, records: Object.fromEntries(VOW_KEYS.map((k) => [k, all.records[k] ?? ""])) } : null;
+  const profile = all ? (Object.fromEntries(PROFILE_KEYS.map((k) => [k, all.records[k] ?? ""])) as Profile) : null;
 
   return {
     token, vault, launchBlock, limits, upfrontBps, block: { number: block.number, timestamp: block.timestamp },
     name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
     totalSold, carryOver, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, sellableNow,
-    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, label, ens, genuine, launchFailed, totalEthToTreasury,
+    nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, ensNameRaw, label, ens, profile, genuine, launchFailed, totalEthToTreasury,
     auction, sqrtP, pool, fees, history: { announced, slices, closed },
   };
 }

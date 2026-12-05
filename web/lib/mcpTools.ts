@@ -23,7 +23,7 @@ export const TOOLS = [
     name: "check_token",
     title: "Check a token against Vowfi's rules",
     description:
-      "Use before buying or holding a token, to learn whether its creator can dump on you. Returns a verdict (pass, caution or fail) with plain-language reasons, the selling plan, any announced sale (its even pace per hour and what is due now), the Uniswap v4 pool, burned and circulating supply, and the top holders with labels. A token not launched with Vowfi returns fail, because no plan protects it. It checks rules, not price: a pass is not a prediction of value.",
+      "Use before buying or holding a token, to learn whether its creator can dump on you. Returns a verdict (pass, caution or fail) with plain-language reasons, the selling plan, any announced sale (its even pace per hour and what is due now), the Uniswap v4 pool, burned and circulating supply, and the top holders with labels. A token not launched with Vowfi returns fail, because no plan protects it. It checks rules, not price: a pass is not a prediction of value. Also returns the creator's own project profile (description, link, picture, socials) from the ENS name, marked as unverified.",
     inputSchema: { type: "object", properties: { token: TOKEN }, required: ["token"] },
     annotations: READ_ONLY,
   },
