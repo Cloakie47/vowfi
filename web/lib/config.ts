@@ -16,6 +16,9 @@ export type Deployment = {
   poolHook: Address;
   universalRouter: Address;
   v4Quoter: Address;
+  /// Stablecoins a creator may pick as the pool pair (from the ninth deployment on). Missing = ETH only.
+  usdc?: Address;
+  usdt?: Address;
 };
 
 const all = deployments as Record<string, Deployment>;
@@ -35,4 +38,5 @@ export const POOL_FEE = 0x800000; // dynamic: VowHook sets 1%, or 2% for other s
 export const POOL_TICK_SPACING = 60;
 export const LP_RESERVE_BPS = 4000n; // 40% of supply reserved for pool liquidity
 export const LP_RATE = 8_000_000; // 80% of the raise goes into pool liquidity
-export const PRICE_UNIT = 100_000_000n; // auction prices move in steps of 1e-8 ETH per token
+export const PRICE_UNIT = 100_000_000n; // ETH pairs: auction prices move in steps of 1e-8 ETH per token (see lib/pairs.ts)
+export const PERMIT2 = "0x000000000022D473030F116dDEE9F6B43aC78BA3" as const; // Uniswap Permit2, same address on every chain

@@ -14,6 +14,7 @@ interface IVowFactoryLookup {
 
 interface IVowVaultWindow {
     function windowActive() external view returns (bool);
+    function quote() external view returns (address);
 }
 
 /// @title VowHook
@@ -23,7 +24,9 @@ interface IVowVaultWindow {
 ///         - Normal swap fee 1%. While a creator sale is announced or running, anyone selling the
 ///           token pays 2% instead. Selling just ahead of a known sale gets more expensive, and the
 ///           extra fee is paid in the token, which the Vowfi lock burns when fees are collected.
-///           The vault's own slices and every buy keep the 1% fee. Fees go to the locked position: 80% of the ETH side to the creator, 20% to Vowfi.
+///           The vault's own slices and every buy keep the 1% fee. Fees go to the locked position: 80% of the ETH (or stablecoin) side to the creator, 20% to Vowfi.
+///         - A Vowfi pool pairs a Vowfi token with the quote currency its vault was launched with: ETH, or a
+///           stablecoin the factory allows (USDC, USDT). Any other pair is refused.
 /// @dev Implements the Liquidity Launcher's IInitializerHook (ERC165 + `authorized()`), so the LBP
 ///      strategy accepts it as `poolParameters.hook`. Pools use the dynamic-fee flag; the fee is set
 ///      on every swap. The factory is set once, right after deployment, by the deployer.
@@ -66,11 +69,21 @@ contract VowHook {
 
     function beforeInitialize(address sender, PoolKey calldata key, uint160) external view onlyPoolManager returns (bytes4) {
         if (sender != authorized) revert InvalidInitializer(sender, authorized);
-        if (
-            key.fee != LPFeeLibrary.DYNAMIC_FEE_FLAG || Currency.unwrap(key.currency0) != address(0)
-                || IVowFactoryLookup(factory).vaultOf(Currency.unwrap(key.currency1)) == address(0)
-        ) revert NotVowfiPool();
+        if (key.fee != LPFeeLibrary.DYNAMIC_FEE_FLAG) revert NotVowfiPool();
+        (address vault,, address other) = _vaultOf(key);
+        if (vault == address(0) || IVowVaultWindow(vault).quote() != other) revert NotVowfiPool();
         return IHooks.beforeInitialize.selector;
+    }
+
+    /// @dev The Vowfi token is the side with a vault (ETH, address 0, never has one). Returns its vault,
+    ///      whether it is currency0, and the other currency.
+    function _vaultOf(PoolKey calldata key) internal view returns (address vault, bool tokenIs0, address other) {
+        address c0 = Currency.unwrap(key.currency0);
+        address c1 = Currency.unwrap(key.currency1);
+        vault = IVowFactoryLookup(factory).vaultOf(c1);
+        if (vault != address(0)) return (vault, false, c0);
+        vault = IVowFactoryLookup(factory).vaultOf(c0);
+        return (vault, true, c1);
     }
 
     function beforeSwap(address sender, PoolKey calldata key, IPoolManager.SwapParams calldata params, bytes calldata)
@@ -82,10 +95,11 @@ contract VowHook {
         return (IHooks.beforeSwap.selector, BeforeSwapDeltaLibrary.ZERO_DELTA, feeFor(sender, key, params.zeroForOne) | LPFeeLibrary.OVERRIDE_FEE_FLAG);
     }
 
-    /// @notice The fee a swap pays right now. currency0 is ETH, so a token sale is oneForZero.
+    /// @notice The fee a swap pays right now. Selling the token is oneForZero when it is currency1 (always
+    ///         for ETH pairs) and zeroForOne when it is currency0 (possible for a stablecoin pair).
     function feeFor(address sender, PoolKey calldata key, bool zeroForOne) public view returns (uint24) {
-        if (zeroForOne) return BASE_FEE; // buying the token
-        address vault = IVowFactoryLookup(factory).vaultOf(Currency.unwrap(key.currency1));
+        (address vault, bool tokenIs0,) = _vaultOf(key);
+        if (zeroForOne != tokenIs0) return BASE_FEE; // buying the token
         if (sender == vault || vault == address(0)) return BASE_FEE;
         return IVowVaultWindow(vault).windowActive() ? WINDOW_SELL_FEE : BASE_FEE;
     }

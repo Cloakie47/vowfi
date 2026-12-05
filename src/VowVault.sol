@@ -47,8 +47,10 @@ interface ITextResolver {
 ///         Selling plan (v2): the creator announces a sale of up to capBps of their share, at most once
 ///         per period. After the notice it is sold evenly across the window, in pieces that can each move
 ///         the price at most impactBps. Whatever the market could not absorb carries into the next sale.
-/// @dev The pool is TOKEN/ETH. ETH (address 0) is always currency0, so selling the token is a
-///      oneForZero swap, which moves sqrtPrice up.
+/// @dev The pool pairs the token with its quote currency: ETH (address 0), or a stablecoin the factory
+///      allows (USDC, USDT). ETH always sorts first; a stablecoin can sort on either side of the token,
+///      so the sell direction is fixed per vault in `tokenIsCurrency0`. "ETH" in names below (totalEthToCreator,
+///      ethOut, events) means the quote currency: ETH for ETH pairs, the stablecoin otherwise.
 contract VowVault is ReentrancyGuard, IUnlockCallback {
     using SafeERC20 for IERC20;
     using StateLibrary for IPoolManager;
@@ -89,6 +91,9 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     uint256 public immutable allocation; // the creator allocation minted into this vault at launch (the most the creator can keep)
     uint16 public immutable maxCapBps; // the factory's safe limit: the cap can never be loosened above it
     ITextResolver public immutable resolver; // optional ENS resolver, may be zero
+    address public immutable quote; // the pool's other currency: address(0) for ETH, else an allowed stablecoin
+    bool public immutable tokenIsCurrency0; // true when the token sorts before the quote (only possible for a stablecoin)
+    uint256 public immutable keeperGasCover; // stablecoin pairs: fixed gas cover per slice in quote units (ETH pairs use the base fee)
     bytes public ensName; // DNS-encoded ENS name, e.g. luna.vowfi.eth (empty if none)
 
     // ---------------------------------------------------------------- state
@@ -180,7 +185,9 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         Plan memory plan_,
         uint16 _maxCapBps,
         ITextResolver _resolver,
-        bytes memory _ensName
+        bytes memory _ensName,
+        address _quote,
+        uint256 _keeperGasCover
     ) {
         if (
             _creator == address(0) || _allocation == 0 || plan_.capBps == 0 || plan_.capBps > _maxCapBps
@@ -200,6 +207,9 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         maxCapBps = _maxCapBps;
         resolver = _resolver;
         ensName = _ensName;
+        quote = _quote;
+        tokenIsCurrency0 = _quote != address(0) && address(_token) < _quote;
+        keeperGasCover = _keeperGasCover;
         _plan = plan_;
     }
 
@@ -259,8 +269,9 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         IPositionManagerLike pm = IPositionManagerLike(IFactoryRefs(factory).positionManager());
         if (pm.ownerOf(lpTokenId) != IFactoryRefs(factory).liquidityLock()) revert NoPool();
         (PoolKey memory k,) = pm.getPoolAndPositionInfo(lpTokenId);
+        (address c0, address c1) = tokenIsCurrency0 ? (address(token), quote) : (quote, address(token));
         if (
-            Currency.unwrap(k.currency0) != address(0) || Currency.unwrap(k.currency1) != address(token) || k.fee != poolFee
+            Currency.unwrap(k.currency0) != c0 || Currency.unwrap(k.currency1) != c1 || k.fee != poolFee
                 || k.tickSpacing != poolTickSpacing || address(k.hooks) != poolHook
         ) revert NoPool();
         if (pm.getPositionLiquidity(lpTokenId) == 0) revert NoPool();
@@ -279,7 +290,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     ///      upfrontBps of the raise, so the fee is balance * RAISE_FEE_BPS / upfrontBps (never above the balance).
     function _takeRaiseFee() internal {
         raiseFeeTaken = true;
-        uint256 bal = address(this).balance;
+        uint256 bal = _quoteBalance();
         uint256 up = IFactoryRefs(factory).upfrontBps(address(token));
         if (bal == 0 || up == 0) return;
         _payFee(Math.min(bal, bal * RAISE_FEE_BPS / up), true);
@@ -289,7 +300,7 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         if (amount == 0) return;
         address t = IFactoryRefs(factory).treasury();
         totalEthToTreasury += amount;
-        _sendEth(t, amount);
+        _sendQuote(t, amount);
         emit FeePaid(t, amount, raise);
     }
 
@@ -331,7 +342,9 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
 
     function _open(uint256 amount, address payTo) internal {
         if (payTo == address(0)) payTo = creator;
-        if (payTo == address(this) || payTo == address(token) || payTo == address(poolManager)) revert BadPayTo();
+        if (payTo == address(this) || payTo == address(token) || payTo == address(poolManager) || (quote != address(0) && payTo == quote)) {
+            revert BadPayTo();
+        }
         uint64 start = uint64(block.timestamp) + _plan.notice;
         current = Window({
             amount: uint128(amount), sold: 0, start: start, end: start + _plan.window, lastSlice: 0, payTo: payTo
@@ -367,7 +380,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         if (slice == 0) revert NothingToSell();
 
         (uint160 sqrtP,,,) = poolManager.getSlot0(_key.toId());
-        uint160 limit = _raise(sqrtP, _plan.impactBps);
+        // Selling the token lowers its price. With the token as currency1 that moves sqrtPrice up, as currency0 down.
+        uint160 limit = tokenIsCurrency0 ? _lower(sqrtP, _plan.impactBps) : _raise(sqrtP, _plan.impactBps);
 
         (sold, ethOut) = abi.decode(poolManager.unlock(abi.encode(slice, limit)), (uint256, uint256));
         if (sold == 0) revert NothingSold();
@@ -377,12 +391,13 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         totalSold += sold;
 
         // Tip = plan share plus the keeper's gas at the current base fee (capped), so running a slice never costs a keeper money.
-        uint256 tip = ethOut * _plan.tipBps / 10_000 + Math.min(block.basefee * KEEPER_GAS, ethOut * MAX_GAS_TIP_BPS / 10_000);
+        uint256 gas = quote == address(0) ? block.basefee * KEEPER_GAS : keeperGasCover;
+        uint256 tip = ethOut * _plan.tipBps / 10_000 + Math.min(gas, ethOut * MAX_GAS_TIP_BPS / 10_000);
         uint256 fee = ethOut * SALE_FEE_BPS / 10_000;
         uint256 toCreator = ethOut - tip - fee;
         totalEthToCreator += toCreator;
-        _sendEth(w.payTo, toCreator);
-        if (tip > 0) _sendEth(msg.sender, tip);
+        _sendQuote(w.payTo, toCreator);
+        if (tip > 0) _sendQuote(msg.sender, tip);
         _payFee(fee, false);
         emit SliceExecuted(windowsOpened, msg.sender, sold, toCreator, tip, w.payTo);
         _publishState();
@@ -391,20 +406,21 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     function unlockCallback(bytes calldata data) external returns (bytes memory) {
         if (msg.sender != address(poolManager)) revert NotPoolManager();
         (uint256 amountIn, uint160 limit) = abi.decode(data, (uint256, uint160));
+        bool t0 = tokenIsCurrency0;
         BalanceDelta delta = poolManager.swap(
             _key,
-            IPoolManager.SwapParams({zeroForOne: false, amountSpecified: -int256(amountIn), sqrtPriceLimitX96: limit}),
+            IPoolManager.SwapParams({zeroForOne: t0, amountSpecified: -int256(amountIn), sqrtPriceLimitX96: limit}),
             ""
         );
-        // oneForZero: we owe token (currency1, negative), we receive ETH (currency0, positive).
-        uint256 paid = uint256(uint128(-delta.amount1()));
-        uint256 received = uint256(uint128(delta.amount0()));
+        // We owe the token (negative delta on its side) and receive the quote (positive on the other side).
+        uint256 paid = uint256(uint128(-(t0 ? delta.amount0() : delta.amount1())));
+        uint256 received = uint256(uint128(t0 ? delta.amount1() : delta.amount0()));
         if (paid > 0) {
-            poolManager.sync(_key.currency1);
+            poolManager.sync(t0 ? _key.currency0 : _key.currency1);
             token.safeTransfer(address(poolManager), paid);
             poolManager.settle();
         }
-        if (received > 0) poolManager.take(_key.currency0, address(this), received);
+        if (received > 0) poolManager.take(t0 ? _key.currency1 : _key.currency0, address(this), received);
         return abi.encode(paid, received);
     }
 
@@ -485,10 +501,10 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
     ///         is bound, so Vowfi's raise fee is always taken first.
     function releaseProceeds() external nonReentrant {
         if (!poolBound) revert PoolNotBound();
-        uint256 bal = address(this).balance;
+        uint256 bal = _quoteBalance();
         if (bal == 0) return;
         totalEthToCreator += bal;
-        _sendEth(creator, bal);
+        _sendQuote(creator, bal);
         emit ProceedsReleased(bal);
     }
 
@@ -506,7 +522,8 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
                 "cap ", uint256(_plan.capBps).toString(), " bps of ", creatorShare.toString(),
                 " per ", uint256(_plan.period).toString(), "s; notice ", uint256(_plan.notice).toString(),
                 "s; sold evenly over ", uint256(_plan.window).toString(), "s; max move per piece ",
-                uint256(_plan.impactBps).toString(), " bps; max cap ", uint256(maxCapBps).toString(), " bps"
+                uint256(_plan.impactBps).toString(), " bps; max cap ", uint256(maxCapBps).toString(), " bps; pair ",
+                quote == address(0) ? "ETH" : Strings.toHexString(quote)
             )
         );
         _publishState();
@@ -549,8 +566,22 @@ contract VowVault is ReentrancyGuard, IUnlockCallback {
         return uint160(r);
     }
 
-    function _sendEth(address to, uint256 amount) internal {
+    /// @dev sqrtP * sqrt(1 - bps/1e4): the sqrtPrice at which quote-per-token has fallen by `bps` (token is currency0).
+    function _lower(uint160 sqrtP, uint16 bps) internal pure returns (uint160) {
+        uint256 factor = Math.sqrt((10_000 - uint256(bps)) * 1e32); // 1e18 * sqrt(1 - f)
+        uint256 r = uint256(sqrtP) * factor / 1e18;
+        if (r <= TickMath.MIN_SQRT_PRICE) return TickMath.MIN_SQRT_PRICE + 1;
+        return uint160(r);
+    }
+
+    function _quoteBalance() internal view returns (uint256) {
+        return quote == address(0) ? address(this).balance : IERC20(quote).balanceOf(address(this));
+    }
+
+    /// @dev Pays out in the pool's quote currency: ETH, or the stablecoin (SafeERC20 also handles USDT).
+    function _sendQuote(address to, uint256 amount) internal {
         if (amount == 0) return;
+        if (quote != address(0)) return IERC20(quote).safeTransfer(to, amount);
         (bool ok,) = to.call{value: amount}("");
         if (!ok) revert EthTransferFailed();
     }

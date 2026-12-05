@@ -12,6 +12,7 @@ import { vowFactoryAbi, vowVaultAbi, vowEnsAbi, vowLiquidityLockAbi, vowHookAbi 
 import { ccaAbi, erc20Abi, poolManagerAbi, positionManagerAbi, resolverAbi } from "./abis-extra";
 import { DEP } from "./config";
 import { dnsDecode } from "./format";
+import { quoteFor } from "./pairs";
 
 export type Plan = {
   capBps: number;
@@ -84,8 +85,14 @@ export async function poolState(c: PublicClient, vault: Address) {
 }
 
 /// Most tokens one sale piece can sell at today's pool depth while moving the price at most impactBps.
-/// Selling the token raises sqrtPrice; amount1 = L * (sqrtB - sqrtA) / 2^96 for a single full-range position.
-export function maxPerPiece(liquidity: bigint, sqrtP: bigint, impactBps: number) {
+/// Token as currency1 (ETH pairs): selling raises sqrtPrice; amount1 = L * (sqrtB - sqrtA) / 2^96.
+/// Token as currency0 (some stablecoin pairs): selling lowers it; amount0 = L * 2^96 * (sqrtA - sqrtB) / (sqrtA * sqrtB).
+export function maxPerPiece(liquidity: bigint, sqrtP: bigint, impactBps: number, tokenIs0 = false) {
+  if (tokenIs0) {
+    const minSqrt = (sqrtP * BigInt(10_000 - impactBps)) / 10_000n;
+    if (minSqrt === 0n) return 0n;
+    return ((liquidity << 96n) * (sqrtP - minSqrt)) / sqrtP / minSqrt;
+  }
   const maxSqrt = (sqrtP * BigInt(10_000 + impactBps)) / 10_000n;
   return (liquidity * (maxSqrt - sqrtP)) >> 96n;
 }
@@ -101,7 +108,8 @@ export async function findLockedPosition(c: PublicClient, token: Address, fromBl
     const [key] = await c.readContract({
       address: DEP!.positionManager, abi: positionManagerAbi, functionName: "getPoolAndPositionInfo", args: [l.args.id!],
     });
-    if (key.currency1.toLowerCase() === token.toLowerCase()) return l.args.id!;
+    const t = token.toLowerCase();
+    if (key.currency1.toLowerCase() === t || key.currency0.toLowerCase() === t) return l.args.id!;
   }
   return undefined;
 }
@@ -177,9 +185,10 @@ export async function loadSummary(c: PublicClient, token: Address, now: bigint) 
     c.readContract({ ...v, functionName: "plan" }),
     c.readContract({ ...v, functionName: "creator" }),
   ]);
+  const quoteAddr = await c.readContract({ ...v, functionName: "quote" }).catch(() => zeroAddress); // older vaults are ETH only
   const current = toWindow(cur);
   return {
-    token, vault, name, symbol, held, current, poolBound, totalSold, allocation, plan, creator,
+    token, vault, name, symbol, held, current, poolBound, totalSold, allocation, plan, creator, quote: quoteFor(quoteAddr),
     ens: dnsDecode(ensName), stage: stageOf(poolBound, current, now),
   };
 }
@@ -212,7 +221,7 @@ export async function loadToken(c: PublicClient, token: Address) {
     c.readContract({ address: token, abi: erc20Abi, functionName: "symbol" }),
     c.readContract({ address: token, abi: erc20Abi, functionName: "totalSupply" }),
     c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [vault] }),
-    c.getBalance({ address: vault }),
+    Promise.resolve(0n), // replaced below by the vault's balance in its pair currency
     c.readContract({ ...v, functionName: "creator" }),
     c.readContract({ ...v, functionName: "creatorShare" }).catch(() => c.readContract({ ...v, functionName: "allocation" })),
     c.readContract({ ...v, functionName: "plan" }),
@@ -232,11 +241,19 @@ export async function loadToken(c: PublicClient, token: Address) {
     c.readContract({ address: f, abi: vowFactoryAbi, functionName: "isGenuine", args: [token, vault] }),
     c.readContract({ ...v, functionName: "totalBurned" }),
   ]);
-  // Added in the sixth deployment; older vaults have neither.
-  const [launchFailed, totalEthToTreasury] = await Promise.all([
+  // Added in the sixth deployment; older vaults have neither. The pair (quote) came with the ninth.
+  const [launchFailed, totalEthToTreasury, quoteAddr, tokenIs0] = await Promise.all([
     c.readContract({ ...v, functionName: "launchFailed" }).catch(() => false),
     c.readContract({ ...v, functionName: "totalEthToTreasury" }).catch(() => 0n),
+    c.readContract({ ...v, functionName: "quote" }).catch(() => zeroAddress),
+    c.readContract({ ...v, functionName: "tokenIsCurrency0" }).catch(() => false),
   ]);
+  const quote = quoteFor(quoteAddr);
+  void vaultEth;
+  // The creator's up-front share waiting in the vault, in the pair currency (named vaultEth for history).
+  const vaultQuote = quote.native
+    ? await c.getBalance({ address: vault })
+    : await c.readContract({ address: quote.address, abi: erc20Abi, functionName: "balanceOf", args: [vault] });
   const creatorHeld = await c.readContract({ address: token, abi: erc20Abi, functionName: "balanceOf", args: [creator] });
 
   // The auction
@@ -305,7 +322,7 @@ export async function loadToken(c: PublicClient, token: Address) {
 
   return {
     token, vault, launchBlock, limits, upfrontBps, block: { number: block.number, timestamp: block.timestamp },
-    name, symbol, totalSupply, held, vaultEth, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
+    name, symbol, totalSupply, held, vaultEth: vaultQuote, quote, tokenIs0, creator, creatorHeld, allocation, plan, current: toWindow(current), poolBound,
     totalSold, carryOver, totalBurned, totalEthToCreator, windowsOpened, normalAllowance, sellableNow,
     nextNormalAnnounceAt, maxCapBps, pendingCapBps, pendingCapAt, ensName, ensNameRaw, label, ens, profile, genuine, launchFailed, totalEthToTreasury,
     auction, sqrtP, pool, fees, history: { announced, slices, closed },

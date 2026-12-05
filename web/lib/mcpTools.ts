@@ -31,17 +31,18 @@ export const TOOLS = [
     name: "prepare_buy",
     title: "Prepare a checked buy on Uniswap",
     description:
-      "Use when you have decided to buy: it runs check_token first and refuses if the verdict is fail (unless allowRisky). Then it quotes the token's own Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction (to, data, value) for your wallet to sign, with a minimum output from your slippage. Trades pay 1% (80% to the creator, 20% to Vowfi); selling pays 2% while the creator has a sale announced or running. Nothing is sent for you.",
+      "Use when you have decided to buy: it runs check_token first and refuses if the verdict is fail (unless allowRisky). Then it quotes the token's own Vowfi pool on Uniswap's V4Quoter and returns a Universal Router transaction (to, data, value) for your wallet to sign, with a minimum output from your slippage. You pay in the token's pair currency (ETH, USDC or USDT, shown as pair); for a stablecoin pair it also returns the one-time Permit2 approvals to send first. Trades pay 1% (80% to the creator, 20% to Vowfi); selling pays 2% while the creator has a sale announced or running. Nothing is sent for you.",
     inputSchema: {
       type: "object",
       properties: {
         token: TOKEN,
-        ethIn: { type: "string", description: "ETH to spend, e.g. \"0.01\"" },
+        amountIn: { type: "string", description: "Amount to spend in the token's pair currency, e.g. \"0.01\" (ETH) or \"25\" (USDC)" },
+        ethIn: { type: "string", description: "Older name for amountIn" },
         buyer: { type: "string", description: "Optional buyer wallet, used for the Uniswap Trading API comparison quote" },
         slippagePct: { type: "number", description: "Max slippage in percent, default 2" },
         allowRisky: { type: "boolean", description: "Prepare the buy even if the Vowfi check fails. Default false" },
       },
-      required: ["token", "ethIn"],
+      required: ["token"],
     },
     annotations: READ_ONLY,
   },
@@ -57,7 +58,7 @@ export const TOOLS = [
     name: "keeper_jobs",
     title: "Find sale slices to execute",
     description:
-      "Use if you run a keeper bot and want paid work with no capital. Returns open sale windows and whether a slice is due now, with the call ready. Anyone may call executeSlice() on the vault and earns the tip: the plan's share of the slice's ETH, plus gas at the base fee (the gas part is capped at 5% of the slice's ETH). The first valid call wins.",
+      "Use if you run a keeper bot and want paid work with no capital. Returns open sale windows and whether a slice is due now, with the call ready. Anyone may call executeSlice() on the vault and earns the tip: the plan's share of the slice's proceeds (ETH, USDC or USDT, the token's pair), plus gas (at the base fee on ETH pairs, a fixed 0.50 on stablecoin pairs; capped at 5% of the slice). The first valid call wins.",
     inputSchema: { type: "object", properties: {} },
     annotations: READ_ONLY,
   },
@@ -65,7 +66,7 @@ export const TOOLS = [
     name: "prepare_launch",
     title: "Prepare a token launch",
     description:
-      "Use when you launch a token for a person and want buyers to trust it. Builds a launch through Uniswap's Liquidity Launcher with the creator's share locked in a public selling plan. Returns a transaction to send from the creator wallet, or EIP-712 typed data the creator signs so any relayer can launch without being able to change the plan. Nothing is sent for you.",
+      "Use when you launch a token for a person and want buyers to trust it. Builds a launch through Uniswap's Liquidity Launcher with the creator's share locked in a public selling plan. The creator picks the pair: ETH, USDC or USDT (one locked pool either way). Returns a transaction to send from the creator wallet, or EIP-712 typed data the creator signs so any relayer can launch without being able to change the plan. Nothing is sent for you.",
     inputSchema: {
       type: "object",
       properties: {
@@ -79,8 +80,9 @@ export const TOOLS = [
         totalSupply: { type: "string", description: "Whole tokens, default 100000000" },
         creatorPct: { type: "number", description: "Creator share of supply, 1 to 20, default 10" },
         auctionBlocks: { type: "number", description: "Auction length in blocks, must divide 10,000,000; default 100" },
-        floorEthPerToken: { type: "number", description: "Auction floor price, default 0.00000001" },
-        minRaiseEth: { type: "string", description: "Minimum raise or bidders are refunded, default 0.01" },
+        pair: { type: "string", enum: ["ETH", "USDC", "USDT"], description: "What the token trades against in its one locked pool, default ETH. Auction bids are in the same currency." },
+        floorPerToken: { type: "number", description: "Auction floor price in the pair currency, default 0.00000001 ETH or 0.00001 USDC/USDT" },
+        minRaise: { type: "string", description: "Minimum raise in the pair currency or bidders are refunded, default 0.01 ETH or 100 USDC/USDT" },
         upfrontPct: { type: "number", description: "Share of the raise the creator gets at once, 2 to 20, default 10. Vowfi's fee of 2% of the raise is taken from it" },
         plan: { type: "object", description: "Optional stricter plan fields, e.g. {capBps: 200}" },
       },

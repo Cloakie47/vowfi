@@ -129,7 +129,9 @@ contract VowForkTest is Test {
             ens,
             treasury,
             FAIL_GRACE,
-            _plan()
+            _plan(),
+            _quotes(),
+            _gasCovers()
         );
         ens.setFactory(address(factory));
         lock.setFactory(address(factory));
@@ -149,6 +151,21 @@ contract VowForkTest is Test {
         vm.warp(block.timestamp + 70);
         vm.roll(block.number + 6);
         r.register("vowfi", address(this), secret, ens.registry(), address(0), duration, MOCK_USDC, bytes32(0));
+    }
+
+    address constant USDC = 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238;
+    address constant USDT = 0x7169D38820dfd117C3FA1f22a697dBA58d90BA06;
+
+    function _quotes() internal pure returns (address[] memory q) {
+        q = new address[](2);
+        q[0] = USDC;
+        q[1] = USDT;
+    }
+
+    function _gasCovers() internal pure returns (uint256[] memory g) {
+        g = new uint256[](2);
+        g[0] = 500_000;
+        g[1] = 500_000;
     }
 
     function onERC1155Received(address, address, uint256, uint256, bytes calldata) external pure returns (bytes4) {

@@ -39,6 +39,23 @@ contract Deploy is Script {
         });
     }
 
+    // Stablecoins a creator may pick as the pair instead of ETH (Ethereum Sepolia test tokens).
+    address constant SEPOLIA_USDC = 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238; // Circle's Sepolia USDC
+    address constant SEPOLIA_USDT = 0x7169D38820dfd117C3FA1f22a697dBA58d90BA06; // a public Sepolia test USDT
+
+    function quotes() internal pure returns (address[] memory q) {
+        q = new address[](2);
+        q[0] = SEPOLIA_USDC;
+        q[1] = SEPOLIA_USDT;
+    }
+
+    /// Keeper gas cover per slice on a stablecoin pair: 0.50 (6 decimals), still capped at 5% of the slice.
+    function gasCovers() internal pure returns (uint256[] memory g) {
+        g = new uint256[](2);
+        g[0] = 500_000;
+        g[1] = 500_000;
+    }
+
     function run() external {
         require(block.chainid == 11155111, "Ethereum Sepolia only");
         bool demo = vm.envOr("DEMO_CLOCK", true);
@@ -70,7 +87,9 @@ contract Deploy is Script {
             ens,
             treasury,
             failGrace,
-            limits(demo)
+            limits(demo),
+            quotes(),
+            gasCovers()
         );
         ens.setFactory(address(factory));
         lock.setFactory(address(factory));
@@ -90,6 +109,8 @@ contract Deploy is Script {
         vm.serializeAddress(o, "lbpStrategy", LBP_STRATEGY);
         vm.serializeAddress(o, "positionManager", POSITION_MANAGER);
         vm.serializeAddress(o, "poolHook", address(hook));
+        vm.serializeAddress(o, "usdc", SEPOLIA_USDC);
+        vm.serializeAddress(o, "usdt", SEPOLIA_USDT);
         vm.serializeAddress(o, "universalRouter", 0x7E4f6c5e954Da5c61B3423D81E2277431Ac043f3);
         vm.serializeAddress(o, "v4Quoter", 0x68aFa8b853cAa7a2D40B0F6AEE5C4DbC147C8244);
         string memory json = vm.serializeAddress(o, "poolManager", POOL_MANAGER);

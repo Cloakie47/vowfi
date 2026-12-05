@@ -109,6 +109,12 @@ contract VowFactory is EIP712, ReentrancyGuard {
     /// ETH the creator's wallet has bid, per auction (keyed by the calling auction).
     mapping(address auction => uint256) public creatorBidWei;
     address[] public allTokens;
+    /// Stablecoins a creator may choose as the pool's pair instead of ETH (USDC, USDT). Fixed at deployment.
+    mapping(address currency => bool) public isQuote;
+    /// Gas cover a keeper gets per slice on a stablecoin pair, in that stablecoin's units. Fixed at deployment.
+    mapping(address currency => uint256) public keeperGasCoverOf;
+    /// The pair each token was launched with (address 0 = ETH).
+    mapping(address token => address) public quoteOf;
 
     event Launched(
         address indexed token, address indexed vault, address indexed creator, uint256 totalSupply, uint256 allocation, string label
@@ -135,9 +141,16 @@ contract VowFactory is EIP712, ReentrancyGuard {
         VowEns _ens,
         address _treasury,
         uint64 _failGraceBlocks,
-        VowVault.Plan memory plan_
+        VowVault.Plan memory plan_,
+        address[] memory quotes_,
+        uint256[] memory keeperGasCovers_
     ) EIP712("Vowfi", "1") {
-        if (_treasury == address(0) || _failGraceBlocks == 0) revert BadParams();
+        if (_treasury == address(0) || _failGraceBlocks == 0 || quotes_.length != keeperGasCovers_.length) revert BadParams();
+        for (uint256 i; i < quotes_.length; i++) {
+            if (quotes_[i] == address(0)) revert BadParams();
+            isQuote[quotes_[i]] = true;
+            keeperGasCoverOf[quotes_[i]] = keeperGasCovers_[i];
+        }
         treasury = _treasury;
         failGraceBlocks = _failGraceBlocks;
         launcher = _launcher;
@@ -184,7 +197,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         return tokenFactory.getUERC20Address(name, symbol, 18, address(launcher), launcher.getGraffiti(address(this)));
     }
 
-    /// @notice The vault address a launch will use, so the auction config can name it in advance.
+    /// @notice The vault address an ETH-paired launch will use, so the auction config can name it in advance.
     function predictVault(
         address token,
         address creator,
@@ -194,11 +207,26 @@ contract VowFactory is EIP712, ReentrancyGuard {
         string calldata label,
         VowVault.Plan calldata plan
     ) external view returns (address) {
+        return predictVaultQuoted(token, creator, poolFee, poolTickSpacing, allocation, label, plan, address(0));
+    }
+
+    /// @notice The vault address for a launch paired with `quote` (address 0 = ETH, or an allowed stablecoin).
+    function predictVaultQuoted(
+        address token,
+        address creator,
+        uint24 poolFee,
+        int24 poolTickSpacing,
+        uint128 allocation,
+        string calldata label,
+        VowVault.Plan calldata plan,
+        address quote
+    ) public view returns (address) {
         (ITextResolver resolver, bytes memory ensName) = _ensFor(label);
         bytes memory init = abi.encodePacked(
             type(VowVault).creationCode,
             abi.encode(
-                token, poolManager, creator, poolHook, poolFee, poolTickSpacing, uint256(allocation), plan, _limits.capBps, resolver, ensName
+                token, poolManager, creator, poolHook, poolFee, poolTickSpacing, uint256(allocation), plan, _limits.capBps, resolver, ensName,
+                quote, keeperGasCoverOf[quote]
             )
         );
         return Create2.computeAddress(keccak256(abi.encode(token)), keccak256(init));
@@ -267,7 +295,9 @@ contract VowFactory is EIP712, ReentrancyGuard {
                 p.plan,
                 _limits.capBps,
                 resolver,
-                ensName
+                ensName,
+                mp.currency,
+                keeperGasCoverOf[mp.currency]
             )
         );
         _checkConfig(mp, initParams, token, vault);
@@ -299,7 +329,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
 
         if (IERC20(token).balanceOf(vault) != allocation) revert BadConfig("allocation");
         upfrontBps[token] = _upfrontBps(mp);
-        auctionOf[token] = _auctionFor(token, mp.poolParameters.tickSpacing);
+        auctionOf[token] = _auctionFor(token, mp.currency, mp.poolParameters.tickSpacing);
+        quoteOf[token] = mp.currency;
         failAfterBlock[token] = uint256(abi.decode(initParams, (AuctionParameters)).claimBlock) + failGraceBlocks;
 
         vaultOf[token] = vault;
@@ -315,10 +346,11 @@ contract VowFactory is EIP712, ReentrancyGuard {
         if (!ok) revert FeeTransferFailed();
     }
 
-    function _auctionFor(address token, int24 tickSpacing) internal view returns (address auction) {
+    function _auctionFor(address token, address quote, int24 tickSpacing) internal view returns (address auction) {
+        (address c0, address c1) = token < quote ? (token, quote) : (quote, token);
         PoolKey memory k = PoolKey({
-            currency0: Currency.wrap(address(0)),
-            currency1: Currency.wrap(token),
+            currency0: Currency.wrap(c0),
+            currency1: Currency.wrap(c1),
             fee: 0x800000,
             tickSpacing: tickSpacing,
             hooks: IHooks(poolHook)
@@ -339,7 +371,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         view
     {
         if (mp.token != token) revert BadConfig("token");
-        if (mp.currency != address(0)) revert BadConfig("currency must be ETH");
+        if (mp.currency != address(0) && !isQuote[mp.currency]) revert BadConfig("currency must be ETH, USDC or USDT");
         if (mp.recipient != vault) revert BadConfig("recipient");
         if (mp.positionRecipient != liquidityLock) revert BadConfig("positionRecipient");
         if (mp.poolParameters.hook != poolHook) revert BadConfig("hook");
@@ -358,7 +390,7 @@ contract VowFactory is EIP712, ReentrancyGuard {
         }
 
         AuctionParameters memory ap = abi.decode(initParams, (AuctionParameters));
-        if (ap.currency != address(0)) revert BadConfig("auction currency");
+        if (ap.currency != mp.currency) revert BadConfig("auction currency");
         if (ap.tokensRecipient != vault) revert BadConfig("tokensRecipient");
         if (ap.validationHook != address(this)) revert BadConfig("validationHook");
     }
@@ -375,8 +407,8 @@ contract VowFactory is EIP712, ReentrancyGuard {
 
     // ---------------------------------------------------------------- auction bid check
 
-    /// @notice Most ETH the creator's wallet may bid in an auction: enough for CREATOR_BID_BPS of the
-    ///         auction supply even if everything cleared at the floor price.
+    /// @notice Most the creator's wallet may bid in an auction, in the auction's currency (ETH or the
+    ///         stablecoin): enough for CREATOR_BID_BPS of the auction supply even if everything cleared at the floor price.
     function creatorBidLimit(address auction) public view returns (uint256) {
         IAuctionView a = IAuctionView(auction);
         return (uint256(a.totalSupply()) * CREATOR_BID_BPS / 10_000) * a.floorPrice() >> 96;
