@@ -31,7 +31,7 @@ export function TokenPage({ params }: { params: Promise<{ token: string }> }) {
   );
 }
 
-type Tab = "actions" | "plan" | "sales" | "ens" | "holders";
+type Tab = "actions" | "plan" | "sales" | "tests" | "ens" | "holders";
 
 export function TokenDetail({ token, onClose }: { token: string; onClose?: () => void }) {
   const c = usePublicClient();
@@ -92,14 +92,14 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
         <dd>at most {pct(d.plan.capBps)} every {duration(d.plan.period)}, {duration(d.plan.notice)} notice</dd>
       </dl>
 
-      <SafetyCard d={d} />
-      <RulesProof d={d} />
+      <SafetyCard d={d} onTests={() => setTab("tests")} />
 
       <div className="mt-6 flex gap-5 border-b border-zinc-200 text-sm">
         {([
           ["actions", "Actions"],
           ["plan", "Plan"],
           ["sales", `Sales`],
+          ["tests", "Tests"],
           ["holders", "Holders"],
           ["ens", "ENS"],
         ] as [Tab, string][]).map(([k, l]) => (
@@ -133,6 +133,7 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
           </div>
         )}
         {tab === "sales" && <History d={d} />}
+        {tab === "tests" && <RulesProof d={d} />}
         {tab === "ens" && <EnsPanel d={d} />}
         {tab === "holders" && <HoldersPanel d={d} />}
       </div>
@@ -171,7 +172,7 @@ function Check({ ok, children }: { ok: boolean | "info"; children: React.ReactNo
   );
 }
 
-function SafetyCard({ d }: { d: TokenData }) {
+function SafetyCard({ d, onTests }: { d: TokenData; onTests: () => void }) {
   const within = d.plan.capBps <= d.limits.capBps && d.plan.notice >= d.limits.notice;
   return (
     <div className="mt-5 rounded-xl bg-zinc-50 p-4">
@@ -207,6 +208,11 @@ function SafetyCard({ d }: { d: TokenData }) {
           </Check>
         )}
         <Check ok="info">Wallets the creator never used here cannot be checked by anyone</Check>
+        <Check ok="info">
+          Want proof? The{" "}
+          <button onClick={onTests} className="text-blue-600 hover:underline">Tests tab</button>{" "}
+          tries five ways to break the plan, live against the contracts
+        </Check>
       </ul>
     </div>
   );
@@ -225,7 +231,7 @@ function RulesProof({ d }: { d: TokenData }) {
   });
   const rejected = q.data?.filter((a) => a.result === "rejected").length ?? 0;
   return (
-    <div className="mt-4 rounded-xl bg-zinc-50 p-4">
+    <div className="rounded-xl bg-zinc-50 p-4">
       <div className="mb-1 flex items-center justify-between gap-3">
         <span className="text-sm font-medium">Five live enforcement tests</span>
         {q.data && (
