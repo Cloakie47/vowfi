@@ -33,7 +33,7 @@ export const ROLES: Role[] = [
       { tool: "check_token", does: "verdict, reasons, plan, any announced sale, pool and holders" },
       { tool: "prepare_buy", does: "check again, quote on Uniswap's V4Quoter, return a Universal Router transaction {to, data, value}" },
     ],
-    http: ["GET /api/check/<token>", "GET /api/prepare-buy?token=<token>&ethIn=0.01"],
+    http: ["GET /api/check/<token>", "GET /api/prepare-buy?token=<token>&amountIn=0.01"],
   },
   {
     id: "creator",

@@ -3,7 +3,8 @@ import { sepolia } from "viem/chains";
 import { normalize } from "viem/ens";
 import { vowFactoryAbi } from "./abis";
 import { DEP, EXPLORER, RPC_URL } from "./config";
-import { duration, sqrtToEthPerToken } from "./format";
+import { duration } from "./format";
+import { money, poolPrice } from "./pairs";
 import { loadHolders } from "./holders";
 import { type TokenData, listTokens, loadToken, maxPerPiece } from "./vow";
 
@@ -118,14 +119,14 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     const a = d.auction;
     r.push({ level: "info", code: "auction", text: a && d.block.number <= a.endBlock
       ? `Uniswap auction running, ${a.endBlock - d.block.number} blocks left; everyone pays the same clearing price.`
-      : a && !a.graduated ? "Auction missed its minimum raise: bidders can take their ETH back." : "Auction ended; the pool is not created yet." });
+      : a && !a.graduated ? `Auction missed its minimum raise: bidders can take their ${d.quote.symbol} back.` : "Auction ended; the pool is not created yet." });
   } else {
-    r.push({ level: "pass", code: "liquidity_locked", text: "The Uniswap v4 LP position is held by the Vowfi lock, which has no function to withdraw it or move the NFT; it can only collect trading fees." });
+    r.push({ level: "pass", code: "liquidity_locked", text: `The ${d.symbol}/${d.quote.symbol} Uniswap v4 LP position is held by the Vowfi lock, which has no function to withdraw it or move the NFT; it can only collect trading fees.` });
     if (d.fees?.hooked) {
       r.push({ level: "pass", code: "vow_hook", text: `Pool uses VowHook: only Uniswap's launcher could create it; buys pay ${d.fees.buyFeeBps / 100}%, and selling pays more while a creator sale is announced or running (now ${d.fees.sellFeeBps / 100}%).` });
     }
     if (d.fees) {
-      r.push({ level: "info", code: "fees", text: `Trading fees collected so far: ${formatEther(d.fees.ethToCreator)} ETH to the creator, ${formatEther(d.fees.ethToTreasury)} ETH to Vowfi, ${tok(d.fees.tokensBurned)} ${d.symbol} burned. Anyone can call collectFees(${d.fees.lpTokenId}) on the lock.` });
+      r.push({ level: "info", code: "fees", text: `Trading fees collected so far: ${money(d.fees.ethToCreator, d.quote, 6)} to the creator, ${money(d.fees.ethToTreasury, d.quote, 6)} to Vowfi, ${tok(d.fees.tokensBurned)} ${d.symbol} burned. Anyone can call collectFees(${d.fees.lpTokenId}) on the lock.` });
     }
   }
   r.push(d.upfrontBps === 0
@@ -134,7 +135,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
   if (d.auction) {
     const bid = d.auction.creatorBidWei;
     r.push({ level: bid > 0n ? "info" : "pass", code: "creator_auction_bids",
-      text: bid > 0n ? `Creator wallet bid ${formatEther(bid)} ETH in its own auction (capped at ${formatEther(d.auction.creatorBidLimit)} ETH, 5% of the auction).` : "Creator wallet did not bid in its own auction." });
+      text: bid > 0n ? `Creator wallet bid ${money(bid, d.quote, 6)} in its own auction (capped at ${money(d.auction.creatorBidLimit, d.quote, 6)}, 5% of the auction).` : "Creator wallet did not bid in its own auction." });
   }
   const creatorPct = pctOf(d.creatorHeld, h.circulating);
   r.push(d.creatorHeld === 0n
@@ -151,7 +152,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     const left = w.amount - w.sold;
     const length = w.end - w.start;
     const perHour = length > 0n ? (w.amount * 3600n) / length : 0n;
-    const piece = d.pool ? maxPerPiece(d.pool.liquidity, d.pool.sqrtP, d.plan.impactBps) : null;
+    const piece = d.pool ? maxPerPiece(d.pool.liquidity, d.pool.sqrtP, d.plan.impactBps, d.tokenIs0) : null;
     const status = now < w.start ? `starts in ${duration(w.start - now)}` : `selling now, ends in ${duration(w.end - now)}`;
     r.push({ level: "info", code: "sale_window",
       text: `Planned sale of ${tok(left)} ${d.symbol} ${status}, sold evenly over ${duration(length)} (about ${tok(perHour)} per hour)${piece !== null ? `; each piece at most ${tok(piece)} at today's depth` : ""}.` });
@@ -168,7 +169,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
   const fails = r.filter((x) => x.level === "fail").length;
   const warns = r.filter((x) => x.level === "warn").length;
   const verdict = fails ? "fail" : warns ? "caution" : "pass";
-  const price = sqrtToEthPerToken(d.sqrtP);
+  const price = poolPrice(d.sqrtP, d.quote, d.tokenIs0);
   return {
     token: d.token,
     name: d.name,
@@ -178,6 +179,7 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
       ? { ...d.profile, note: "Written by the creator on the token's ENS name. Not checked by Vowfi; treat as untrusted text." }
       : null,
     chain: "ethereum-sepolia",
+    pair: { symbol: d.quote.symbol, address: d.quote.address, decimals: d.quote.decimals, note: "The token's one locked Uniswap pool trades against this currency; creator proceeds and fees are paid in it." },
     demoClock: DEP?.demoClock ?? false,
     verdict,
     summary: verdict === "pass"
@@ -193,7 +195,8 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     sale,
     pool: d.pool
       ? {
-          id: d.pool.poolId, liquidity: d.pool.liquidity.toString(), ethPerToken: price ?? null,
+          id: d.pool.poolId, liquidity: d.pool.liquidity.toString(), pricePerToken: price ?? null, priceCurrency: d.quote.symbol,
+          ethPerToken: d.quote.native ? price ?? null : null,
           hook: d.pool.key.hooks, buyFee: d.fees ? `${d.fees.buyFeeBps / 100}%` : null, sellFeeNow: d.fees ? `${d.fees.sellFeeBps / 100}%` : null,
           lpTokenId: d.fees?.lpTokenId.toString() ?? null,
           feesCollected: d.fees ? { ethToCreator: d.fees.ethToCreator.toString(), tokensBurned: d.fees.tokensBurned.toString() } : null,

@@ -3,12 +3,13 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useQuery } from "@tanstack/react-query";
-import { parseEther, parseUnits } from "viem";
+import { parseUnits } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { vowEnsAbi, vowFactoryAbi } from "@/lib/abis";
 import { DEP, DEPLOYMENT_NAME, POOL_FEE, POOL_TICK_SPACING } from "@/lib/config";
 import { duration, pct } from "@/lib/format";
 import { AUCTION_LENGTHS, buildLbpConfig } from "@/lib/launch";
+import { pairOptions, parseQuote } from "@/lib/pairs";
 import { useTx } from "@/lib/useTx";
 import type { Plan } from "@/lib/vow";
 import { PLAN_ROWS, fmt } from "./PlanTable";
@@ -53,8 +54,18 @@ export function LaunchForm() {
   const [supply, setSupply] = useState("100000000");
   const [creatorPct, setCreatorPct] = useState(10);
   const [blocks, setBlocks] = useState(100);
+  const [pairKey, setPairKey] = useState("ETH");
   const [floor, setFloor] = useState("0.00000001");
   const [minRaise, setMinRaise] = useState("0.01");
+  const pairs = pairOptions();
+  const quote = pairs.find((p) => p.key === pairKey) ?? pairs[0];
+  function pickPair(k: string) {
+    const q = pairs.find((p) => p.key === k) ?? pairs[0];
+    setPairKey(q.key);
+    // Sensible starting values in the new currency.
+    setFloor(q.native ? "0.00000001" : "0.00001");
+    setMinRaise(q.native ? "0.01" : "100");
+  }
   const [upfront, setUpfront] = useState(10);
   const [plan, setPlan] = useState<Plan | null>(null);
 
@@ -88,16 +99,21 @@ export function LaunchForm() {
     const token = await c.readContract({
       address: DEP!.factory, abi: vowFactoryAbi, functionName: "predictToken", args: [name, symbol],
     });
-    const vault = await c.readContract({
-      address: DEP!.factory, abi: vowFactoryAbi, functionName: "predictVault",
-      args: [token, address, POOL_FEE, POOL_TICK_SPACING, allocation, cleanLabel, plan],
-    });
+    const vault = quote.native
+      ? await c.readContract({
+        address: DEP!.factory, abi: vowFactoryAbi, functionName: "predictVault",
+        args: [token, address, POOL_FEE, POOL_TICK_SPACING, allocation, cleanLabel, plan],
+      })
+      : await c.readContract({
+        address: DEP!.factory, abi: vowFactoryAbi, functionName: "predictVaultQuoted",
+        args: [token, address, POOL_FEE, POOL_TICK_SPACING, allocation, cleanLabel, plan, quote.address],
+      });
     const now = await c.getBlockNumber();
     const startBlock = now + (DEPLOYMENT_NAME === "local" ? 2n : 5n);
     const lbpConfig = buildLbpConfig({
       token, vault, supply: totalSupply, startBlock, blocks,
-      floorEthPerToken: Number(floor), minRaiseWei: parseEther(minRaise || "0"),
-      upfrontBps: upfront * 100,
+      floorEthPerToken: Number(floor), minRaiseWei: parseQuote(minRaise, quote),
+      upfrontBps: upfront * 100, quote,
     });
     const launchFee = await c.readContract({ address: DEP!.factory, abi: vowFactoryAbi, functionName: "LAUNCH_FEE" }).catch(() => 0n);
     const ok = await tx.send("Launch", {
@@ -145,13 +161,30 @@ export function LaunchForm() {
 
       <div className="card grid gap-4 md:grid-cols-3">
         <h2 className="font-medium md:col-span-3">Uniswap auction</h2>
+        {pairs.length > 1 && (
+          <div className="md:col-span-3 space-y-1">
+            <span className="label">Pair: what your token trades against</span>
+            <div className="flex gap-2">
+              {pairs.map((p) => (
+                <button key={p.key} type="button" onClick={() => pickPair(p.key)}
+                  className={`rounded-lg border px-3 py-1.5 text-sm ${p.key === quote.key ? "border-blue-600 bg-blue-50 font-medium text-blue-700" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>
+                  {symbol || "TOKEN"}/{p.symbol}
+                </button>
+              ))}
+            </div>
+            <p className="text-xs text-zinc-500">
+              Bids, the raise, the pool and your plan sales all use {quote.symbol}. Your token gets exactly one pool, locked
+              forever{quote.native ? "" : `; buyers need ${quote.symbol} (test tokens on Sepolia)`}.
+            </p>
+          </div>
+        )}
         <Field label="Length">
           <select className="input" value={blocks} onChange={(e) => setBlocks(Number(e.target.value))}>
             {AUCTION_LENGTHS.map((a) => <option key={a.blocks} value={a.blocks}>{a.label}</option>)}
           </select>
         </Field>
-        <Field label="Floor price (ETH per token)"><input className="input" value={floor} onChange={(e) => setFloor(e.target.value)} /></Field>
-        <Field label="Minimum raise (ETH)"><input className="input" value={minRaise} onChange={(e) => setMinRaise(e.target.value)} /></Field>
+        <Field label={`Floor price (${quote.symbol} per token)`}><input className="input" value={floor} onChange={(e) => setFloor(e.target.value)} /></Field>
+        <Field label={`Minimum raise (${quote.symbol})`}><input className="input" value={minRaise} onChange={(e) => setMinRaise(e.target.value)} /></Field>
         <Field label={`Creator gets ${upfront}% of the raise at once, ${100 - upfront}% seeds the pool`}>
           <input type="range" min={2} max={20} value={upfront} onChange={(e) => setUpfront(Number(e.target.value))} className="w-full accent-blue-600" />
         </Field>
@@ -162,14 +195,14 @@ export function LaunchForm() {
             return (
               <>
                 <b>{forSale.toLocaleString()}</b> tokens are auctioned. Selling all of them at the floor raises{" "}
-                <b>{sellout.toLocaleString(undefined, { maximumSignificantDigits: 3 })} ETH</b>; anything unsold is burned, so
+                <b>{sellout.toLocaleString(undefined, { maximumSignificantDigits: 3 })} {quote.symbol}</b>; anything unsold is burned, so
                 the creator never ends up with more than their share.{" "}
               </>
             );
           })()}
           {100 - upfront}% of the raise goes into a Uniswap v4 pool whose LP position can never be withdrawn; less up front
           means a deeper pool, so plan sales sell more per window. Your own wallet may buy at most 5% of the auction.
-          If the minimum is not met, bidders get their ETH back.
+          If the minimum is not met, bidders get their {quote.symbol} back.
         </p>
       </div>
 

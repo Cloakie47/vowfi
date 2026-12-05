@@ -1,8 +1,9 @@
 import { type Address, type Hex, encodeAbiParameters, encodePacked } from "viem";
 import { DEP, LP_RESERVE_BPS, POOL_FEE, POOL_TICK_SPACING, PRICE_UNIT } from "./config";
+import { ETH_QUOTE, type Quote, stepsPerUnit, tickQ96 } from "./pairs";
 
 const Q96 = 1n << 96n;
-export const TICK_Q96 = Q96 / PRICE_UNIT;
+export const TICK_Q96 = Q96 / PRICE_UNIT; // ETH pairs; see tickQ96(quote) for any pair
 
 const auctionParams = {
   type: "tuple",
@@ -61,28 +62,31 @@ export function buildLbpConfig(o: {
   supply: bigint;
   startBlock: bigint;
   blocks: number;
-  floorEthPerToken: number;
-  minRaiseWei: bigint;
+  floorEthPerToken: number; // floor price in the pair currency per token (named for ETH, kept for older callers)
+  minRaiseWei: bigint; // minimum raise in the pair currency's smallest unit
+  quote?: Quote; // the pool pair; default ETH
   upfrontBps: number; // share of the raise the creator gets at once (200 to 2000; Vowfi's 2% raise fee comes out of it); the rest seeds the pool
 }): Hex {
   const dep = DEP!;
   const endBlock = o.startBlock + BigInt(o.blocks);
   const mps = BigInt(10_000_000 / o.blocks);
   const step = (mps << 40n) | BigInt(o.blocks);
-  const floorSteps = BigInt(Math.max(1, Math.round(o.floorEthPerToken * Number(PRICE_UNIT))));
+  const q = o.quote ?? ETH_QUOTE;
+  const tick = tickQ96(q);
+  const floorSteps = BigInt(Math.max(1, Math.round(o.floorEthPerToken * Number(stepsPerUnit(q)))));
   const auction = encodeAbiParameters(
     [auctionParams],
     [
       {
-        currency: "0x0000000000000000000000000000000000000000",
+        currency: q.address,
         tokensRecipient: o.vault,
         fundsRecipient: dep.lbpStrategy,
         startBlock: o.startBlock,
         endBlock,
         claimBlock: endBlock,
-        tickSpacing: TICK_Q96,
+        tickSpacing: tick,
         validationHook: dep.factory, // the factory caps the creator wallet's own bids
-        floorPrice: TICK_Q96 * floorSteps,
+        floorPrice: tick * floorSteps,
         requiredCurrencyRaised: o.minRaiseWei,
         auctionStepsData: encodePacked(["uint64"], [step]),
       },
@@ -111,7 +115,7 @@ export function buildLbpConfig(o: {
     [
       {
         token: o.token,
-        currency: "0x0000000000000000000000000000000000000000",
+        currency: q.address,
         migrationBlock: endBlock + 1n,
         reservedTokenAmountForLP: (o.supply * LP_RESERVE_BPS) / 10_000n,
         recipient: o.vault,

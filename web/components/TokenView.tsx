@@ -3,12 +3,14 @@
 import { use, useState } from "react";
 import Link from "next/link";
 import { useQuery } from "@tanstack/react-query";
-import { type Address, isAddress, parseEther, parseUnits, zeroAddress } from "viem";
+import { type Address, isAddress, parseUnits, zeroAddress } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { vowVaultAbi } from "@/lib/abis";
 import { ccaAbi, lbpStrategyAbi } from "@/lib/abis-extra";
-import { DEP, EXPLORER, PRICE_UNIT } from "@/lib/config";
-import { duration, eth, pct, q96ToEth, short, sqrtToEthPerToken, tokens } from "@/lib/format";
+import { DEP, EXPLORER } from "@/lib/config";
+import { duration, pct, short, tokens } from "@/lib/format";
+import { money, parseQuote, poolPrice, q96Price, q96ToNumber, stepsPerUnit } from "@/lib/pairs";
+import { permit2Steps } from "@/lib/permit2";
 import { loadHolders } from "@/lib/holders";
 import { type TokenData, bidHints, findLockedPosition, loadToken, myBids, maxPerPiece, stageOf } from "@/lib/vow";
 import { Avatar, Bar, StageTag } from "./ui";
@@ -154,7 +156,7 @@ function stageText(d: TokenData) {
   if (!d.poolBound && a) {
     if (d.block.number < a.startBlock) return "auction starts soon";
     if (d.block.number <= a.endBlock) return `${a.endBlock - d.block.number} blocks left in the auction`;
-    if (!a.graduated) return "auction missed its minimum: bidders can take their ETH back";
+    if (!a.graduated) return `auction missed its minimum: bidders can take their ${d.quote.symbol} back`;
     return "auction ended, pool not created yet";
   }
   return d.poolBound ? "Uniswap v4 pool, liquidity locked" : "";
@@ -193,7 +195,7 @@ function SafetyCard({ d, onTests }: { d: TokenData; onTests: () => void }) {
         </Check>
         {d.auction && (
           <Check ok={d.auction.creatorBidWei === 0n ? true : "info"}>
-            Creator wallet bid {eth(d.auction.creatorBidWei)} in its own auction (limit {eth(d.auction.creatorBidLimit)}, 5% of the auction)
+            Creator wallet bid {money(d.auction.creatorBidWei, d.quote)} in its own auction (limit {money(d.auction.creatorBidLimit, d.quote)}, 5% of the auction)
           </Check>
         )}
         <Check ok={d.creatorHeld === 0n ? true : d.creatorHeld * 20n > d.totalSupply - d.totalBurned ? false : "info"}>
@@ -402,7 +404,7 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
         <Stat label="Sold so far" value={tokens(d.totalSold, 0)} />
         <Stat label="Carried over to next sale" value={tokens(d.carryOver, 0)} />
         <Stat label="Burned (unsold at launch)" value={tokens(d.totalBurned, 0)} />
-        <Stat label="ETH paid to creator" value={eth(d.totalEthToCreator)} />
+        <Stat label={`${d.quote.symbol} paid to creator`} value={money(d.totalEthToCreator, d.quote)} />
       </div>
       {w.end !== 0n && (
         <div className="rounded-lg border border-zinc-200 p-4 space-y-2 text-sm">
@@ -419,12 +421,12 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
                     : "Ended"
               }
             />
-            <Stat label="ETH goes to" value={<span className="mono">{short(w.payTo)}</span>} />
+            <Stat label={`${d.quote.symbol} goes to`} value={<span className="mono">{short(w.payTo)}</span>} />
           </div>
           {now < w.end && (() => {
             const length = w.end - w.start;
             const perHour = length > 0n ? (w.amount * 3600n) / length : 0n;
-            const piece = d.pool ? maxPerPiece(d.pool.liquidity, d.pool.sqrtP, d.plan.impactBps) : null;
+            const piece = d.pool ? maxPerPiece(d.pool.liquidity, d.pool.sqrtP, d.plan.impactBps, d.tokenIs0) : null;
             return (
               <p className="text-xs text-zinc-500">
                 Sold evenly over {duration(length)}: about {tokens(perHour, 0)} {d.symbol} per hour, never ahead of
@@ -446,7 +448,7 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
                 <span className="text-xs text-zinc-500">Next piece in {duration(nextSliceAt - now)}</span>
               )}
               <span className="text-xs text-zinc-500">
-                Anyone can do this. Tip: {pct(d.plan.tipBps)} of the ETH plus the keeper&apos;s gas at the base fee (at most 5%).
+                Anyone can do this. Tip: {pct(d.plan.tipBps)} of the {d.quote.symbol} plus the keeper&apos;s gas{d.quote.native ? " at the base fee" : " (a fixed 0.50)"} (at most 5%).
               </span>
             </div>
           )}
@@ -455,7 +457,7 @@ function SalePanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
       )}
       {d.vaultEth > 0n && (
         <div className="flex items-center gap-3 text-sm">
-          <span className="text-zinc-500">Creator&apos;s launch share waiting in the vault: {eth(d.vaultEth)}</span>
+          <span className="text-zinc-500">Creator&apos;s launch share waiting in the vault: {money(d.vaultEth, d.quote)}</span>
           <button className="btn-ghost" disabled={tx.busy} onClick={() => tx.send("Release", {
             address: d.vault, abi: vowVaultAbi, functionName: "releaseProceeds",
           })}>
@@ -483,9 +485,10 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   const live = n >= a.startBlock && n <= a.endBlock;
   const ended = n > a.endBlock;
   const blocksLeft = a.endBlock - n;
-  const clearingEth = Number(a.clearingPrice) / 2 ** 96;
-  const suggested = (clearingEth * 2).toPrecision(2);
-  const steps = BigInt(Math.ceil(Number(price || suggested) * Number(PRICE_UNIT)));
+  const q = d.quote;
+  const clearing = q96ToNumber(a.clearingPrice, q);
+  const suggested = (clearing * 2).toPrecision(2);
+  const steps = BigInt(Math.ceil(Number(price || suggested) * Number(stepsPerUnit(q))));
   const maxPrice = a.tickSpacing * steps;
   const tooLow = maxPrice <= a.clearingPrice;
 
@@ -504,11 +507,17 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
     });
   }
 
-  function bid() {
-    const value = parseEther(amount);
+  async function bid() {
+    const value = parseQuote(amount, q);
+    if (!q.native) {
+      // Stablecoin auctions take the bid through Permit2: approve once, then bid with no ETH attached.
+      for (const s of await permit2Steps(c!, q.address, q.symbol, a.address, value, address)) {
+        if (!(await tx.send(s.label, s))) return;
+      }
+    }
     tx.send("Bid", {
       address: a.address, abi: ccaAbi, functionName: "submitBid",
-      args: [maxPrice, value, address ?? zeroAddress, "0x"], value,
+      args: [maxPrice, value, address ?? zeroAddress, "0x"], value: q.native ? value : 0n,
     });
   }
 
@@ -540,9 +549,9 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
         of the raise then seeds a Uniswap v4 pool whose liquidity is locked.
       </p>
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
-        <Stat label="Clearing price" value={q96ToEth(a.clearingPrice)} />
-        <Stat label="Floor price" value={q96ToEth(a.floorPrice)} />
-        <Stat label="Raised" value={eth(a.raised)} />
+        <Stat label="Clearing price" value={q96Price(a.clearingPrice, q)} />
+        <Stat label="Floor price" value={q96Price(a.floorPrice, q)} />
+        <Stat label="Raised" value={money(a.raised, q)} />
         <Stat label="For sale" value={`${tokens(a.supply, 0)}`} />
         <Stat
           label="Timing"
@@ -560,11 +569,11 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
       {live && (
         <div className="flex flex-wrap items-end gap-3">
           <label className="space-y-1">
-            <span className="label">Max price, ETH per token</span>
+            <span className="label">Max price, {q.symbol} per token</span>
             <input className="input w-48" placeholder={suggested} value={price} onChange={(e) => setPrice(e.target.value)} />
           </label>
           <label className="space-y-1">
-            <span className="label">ETH to spend</span>
+            <span className="label">{q.symbol} to spend</span>
             <input className="input w-32" value={amount} onChange={(e) => setAmount(e.target.value)} />
           </label>
           <button className="btn" disabled={tx.busy || !address || tooLow} onClick={bid}>
@@ -587,11 +596,11 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
           {bids.data.map((b) => (
             <div key={b.id.toString()} className="flex flex-wrap items-center gap-4 text-sm">
               <span>#{b.id.toString()}</span>
-              <span>{eth(b.amount)}</span>
-              <span className="text-zinc-500">max {q96ToEth(b.price)}</span>
+              <span>{money(b.amount, q)}</span>
+              <span className="text-zinc-500">max {q96Price(b.price, q)}</span>
               {ended && b.exitedBlock === 0n && (
                 <button className="btn-ghost" disabled={tx.busy} onClick={() => settle(b)}>
-                  {a.graduated ? "Settle bid" : "Take my ETH back"}
+                  {a.graduated ? "Settle bid" : `Take my ${q.symbol} back`}
                 </button>
               )}
               {ended && b.exitedBlock !== 0n && b.tokensFilled > 0n && (
@@ -619,7 +628,9 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
 function BuyPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   const c = usePublicClient();
   const tx = useTx(onDone);
-  const [amt, setAmt] = useState("0.01");
+  const q = d.quote;
+  const { address } = useAccount();
+  const [amt, setAmt] = useState(q.native ? "0.01" : "25");
   const [plan, setPlan] = useState<Awaited<ReturnType<typeof prepareBuy>> | null>(null);
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
@@ -628,7 +639,7 @@ function BuyPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
     setPlan(null);
     setBusy(true);
     try {
-      setPlan(await prepareBuy(c!, { token: d.token, ethIn: amt }));
+      setPlan(await prepareBuy(c!, { token: d.token, amountIn: amt, buyer: address }));
     } catch (e) {
       setErr(String((e as Error).message ?? e).split("\n")[0]);
     }
@@ -638,11 +649,14 @@ function BuyPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
     <div className="space-y-3 rounded-xl border border-zinc-200 p-4">
       <h2 className="text-sm font-semibold">Buy through Uniswap, after the Vowfi check</h2>
       <div className="flex flex-wrap items-center gap-2">
-        <input className="input w-32" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder="ETH" />
-        <span className="text-sm text-zinc-500">ETH</span>
+        <input className="input w-32" value={amt} onChange={(e) => setAmt(e.target.value)} placeholder={q.symbol} />
+        <span className="text-sm text-zinc-500">{q.symbol}</span>
         <button className="btn-ghost" disabled={busy} onClick={quote}>{busy ? "Checking..." : "Check and quote"}</button>
         {plan?.ok && (
-          <button className="btn" disabled={tx.busy} onClick={() => tx.send("Buy", { abi: routerAbi, ...plan.call })}>
+          <button className="btn" disabled={tx.busy} onClick={async () => {
+            for (const s of plan.approvalCalls) if (!(await tx.send(s.label, s))) return;
+            await tx.send("Buy", { abi: routerAbi, ...plan.call });
+          }}>
             Buy about {Number(plan.quote.tokensOut).toLocaleString("en-US", { maximumFractionDigits: 0 })} {d.symbol}
           </button>
         )}
@@ -663,19 +677,20 @@ function BuyPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
 }
 
 function PoolPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
-  const p = sqrtToEthPerToken(d.sqrtP);
+  const p = poolPrice(d.sqrtP, d.quote, d.tokenIs0);
   const tx = useTx(onDone);
   const f = d.fees;
   return (
     <div className="flex flex-wrap items-center gap-6 rounded-xl border border-zinc-200 p-4">
-      <Stat label="Pool price" value={p ? `${p.toPrecision(3)} ETH` : "-"} />
+      <Stat label="Pool price" value={p ? `${p.toPrecision(3)} ${d.quote.symbol}` : "-"} />
+      <Stat label="Pair" value={`${d.symbol}/${d.quote.symbol}`} />
       <Stat label="Pool" value={f?.hooked ? "Uniswap v4 with VowHook, liquidity locked" : "Uniswap v4, liquidity locked"} />
       {f?.hooked && <Stat label="Fee now" value={`buy ${f.buyFeeBps / 100}%, sell ${f.sellFeeBps / 100}%`} />}
       {f && (
         <div className="w-full space-y-2 rounded-lg bg-zinc-50 p-3 text-sm">
           <div className="flex flex-wrap items-center gap-6">
-            <Stat label="Fees paid to the creator" value={eth(f.ethToCreator)} />
-            <Stat label="Fees paid to Vowfi" value={eth(f.ethToTreasury)} />
+            <Stat label="Fees paid to the creator" value={money(f.ethToCreator, d.quote)} />
+            <Stat label="Fees paid to Vowfi" value={money(f.ethToTreasury, d.quote)} />
             <Stat label="Fee tokens burned" value={tokens(f.tokensBurned)} />
             <button className="btn-ghost ml-auto" disabled={tx.busy} onClick={() => tx.send("Collect fees", {
               address: DEP!.liquidityLock, abi: vowLiquidityLockAbi, functionName: "collectFees", args: [f.lpTokenId],
@@ -684,7 +699,7 @@ function PoolPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
             </button>
           </div>
           <p className="text-xs text-zinc-500">
-            The pool&apos;s liquidity can never move. Its trading fees can: anyone can collect them; 80% of the ETH goes to the creator
+            The pool&apos;s liquidity can never move. Its trading fees can: anyone can collect them; 80% of the {d.quote.symbol} goes to the creator
             and 20% to Vowfi, so creators earn from trading instead of selling, and the token side is burned. Selling pays 2% instead
             of 1% while a creator sale is announced or running, so selling just ahead of a known sale costs more.
           </p>
@@ -713,7 +728,7 @@ function PoolPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
       )}
       <a
         className="btn ml-auto"
-        href={`https://app.uniswap.org/swap?chain=sepolia&inputCurrency=ETH&outputCurrency=${d.token}`}
+        href={`https://app.uniswap.org/swap?chain=sepolia&inputCurrency=${d.quote.native ? "ETH" : d.quote.address}&outputCurrency=${d.token}`}
         target="_blank"
         rel="noreferrer"
       >
@@ -768,7 +783,7 @@ function CreatorPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
               </div>
             </label>
             <label className="space-y-1 grow">
-              <span className="label">Pay ETH to (optional, defaults to your wallet)</span>
+              <span className="label">Pay {d.quote.symbol} to (optional, defaults to your wallet)</span>
               <input className="input" placeholder="0x..." value={payTo} onChange={(e) => setPayTo(e.target.value)} />
             </label>
           </div>
@@ -778,7 +793,7 @@ function CreatorPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
             </button>
           </div>
           <p className="text-xs text-zinc-500">
-            The payout address is public and fixed for this sale. Sale ETH can then move to a private balance (planned:
+            The payout address is public and fixed for this sale. Sale proceeds can then move to a private balance (planned:
             Fairblock confidential USDC).
           </p>
         </div>
@@ -815,11 +830,11 @@ function History({ d }: { d: TokenData }) {
   const rows = [
     ...d.history.announced.map((e) => ({
       block: e.blockNumber, key: `${e.transactionHash}-a`, tx: e.transactionHash,
-      text: `Sale #${e.args.windowId} announced: ${tokens(e.args.amount, 0)} ${d.symbol}, ETH to ${short(e.args.payTo)}`,
+      text: `Sale #${e.args.windowId} announced: ${tokens(e.args.amount, 0)} ${d.symbol}, ${d.quote.symbol} to ${short(e.args.payTo)}`,
     })),
     ...d.history.slices.map((e) => ({
       block: e.blockNumber, key: `${e.transactionHash}-s`, tx: e.transactionHash,
-      text: `Piece sold: ${tokens(e.args.tokensSold, 0)} ${d.symbol} for ${eth(e.args.ethToCreator)} to ${short(e.args.payTo)}, keeper ${short(e.args.keeper)} tipped ${eth(e.args.tip, 6)}`,
+      text: `Piece sold: ${tokens(e.args.tokensSold, 0)} ${d.symbol} for ${money(e.args.ethToCreator, d.quote)} to ${short(e.args.payTo)}, keeper ${short(e.args.keeper)} tipped ${money(e.args.tip, d.quote, 6)}`,
     })),
     ...d.history.closed.map((e) => ({
       block: e.blockNumber, key: `${e.transactionHash}-x`, tx: e.transactionHash,

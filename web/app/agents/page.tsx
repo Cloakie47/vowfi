@@ -80,7 +80,7 @@ claude mcp add --transport http vowfi https://vowfi-five.vercel.app/api/mcp
         {code(`
 GET  /api/recommend?goal=... the flow that fits your goal and why
 GET  /api/check/<token or name.vowfi.eth>  verdict (pass, caution, fail), reasons, plan, next sale, pool, holders
-GET  /api/prepare-buy?token=<token>&ethIn=0.01
+GET  /api/prepare-buy?token=<token>&amountIn=0.01
                              Vowfi check, then a Uniswap quote and a ready Universal Router buy tx
 GET  /api/launches           every Vowfi token
 GET  /api/keeper             open sale windows and due slices

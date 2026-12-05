@@ -1,7 +1,8 @@
-import { type Address, type PublicClient, encodeAbiParameters, encodeFunctionData, keccak256, parseEther, parseUnits } from "viem";
+import { type Address, type PublicClient, encodeAbiParameters, encodeFunctionData, keccak256, parseUnits } from "viem";
 import { vowFactoryAbi } from "./abis";
 import { DEP, POOL_FEE, POOL_TICK_SPACING } from "./config";
 import { buildLbpConfig } from "./launch";
+import { pairByKey, parseQuote } from "./pairs";
 import type { Plan } from "./vow";
 
 export type PrepareInput = {
@@ -15,8 +16,11 @@ export type PrepareInput = {
   totalSupply?: string; // whole tokens, default 100,000,000
   creatorPct?: number; // 1 to 20, default 10
   auctionBlocks?: number; // must divide 10,000,000; default 100
-  floorEthPerToken?: number; // default 1e-8
-  minRaiseEth?: string; // default 0.01
+  pair?: string; // "ETH" (default), "USDC" or "USDT": what the token trades against in its one locked pool
+  floorPerToken?: number; // floor price in the pair currency; default 1e-8 ETH or 0.00001 USDC/USDT
+  minRaise?: string; // minimum raise in the pair currency; default 0.01 ETH or 100 USDC/USDT
+  floorEthPerToken?: number; // older name for floorPerToken (ETH pairs)
+  minRaiseEth?: string; // older name for minRaise (ETH pairs)
   upfrontPct?: number; // 2 to 20, default 10 (Vowfi's 2% raise fee comes out of it)
   plan?: Partial<Plan>; // stricter than the limits; missing fields use the limits
 };
@@ -49,16 +53,23 @@ export async function prepareLaunch(c: PublicClient, i: PrepareInput) {
   const upfrontBps = Math.round((i.upfrontPct ?? 10) * 100);
   if (upfrontBps < 200 || upfrontBps > 2000) throw new Error("upfrontPct must be 2 to 20");
 
+  const quote = pairByKey(i.pair);
   const token = await c.readContract({ address: f, abi: vowFactoryAbi, functionName: "predictToken", args: [i.name, i.symbol] });
-  const vault = await c.readContract({
-    address: f, abi: vowFactoryAbi, functionName: "predictVault",
-    args: [token, i.creator, POOL_FEE, POOL_TICK_SPACING, allocation, label, plan],
-  });
+  const vault = quote.native
+    ? await c.readContract({
+      address: f, abi: vowFactoryAbi, functionName: "predictVault",
+      args: [token, i.creator, POOL_FEE, POOL_TICK_SPACING, allocation, label, plan],
+    })
+    : await c.readContract({
+      address: f, abi: vowFactoryAbi, functionName: "predictVaultQuoted",
+      args: [token, i.creator, POOL_FEE, POOL_TICK_SPACING, allocation, label, plan, quote.address],
+    });
   const now = await c.getBlockNumber();
   const startBlock = now + 10n; // room for the agent to sign and send
   const lbpConfig = buildLbpConfig({
     token, vault, supply: totalSupply, startBlock, blocks,
-    floorEthPerToken: i.floorEthPerToken ?? 1e-8, minRaiseWei: parseEther(i.minRaiseEth ?? "0.01"), upfrontBps,
+    floorEthPerToken: i.floorPerToken ?? i.floorEthPerToken ?? (quote.native ? 1e-8 : 1e-5),
+    minRaiseWei: parseQuote(i.minRaise ?? i.minRaiseEth ?? (quote.native ? "0.01" : "100"), quote), upfrontBps, quote,
   });
   const deadline = BigInt(Math.floor(Date.now() / 1000) + 1800);
   const params = {
@@ -71,7 +82,8 @@ export async function prepareLaunch(c: PublicClient, i: PrepareInput) {
 
   const json = (v: unknown) => JSON.parse(JSON.stringify(v, (_, x) => (typeof x === "bigint" ? x.toString() : x)));
   return {
-    token, vault, startBlock: Number(startBlock), endBlock: Number(startBlock) + blocks, expiresAt: Number(deadline),
+    token, vault, pair: { symbol: quote.symbol, address: quote.address, decimals: quote.decimals },
+    startBlock: Number(startBlock), endBlock: Number(startBlock) + blocks, expiresAt: Number(deadline),
     note: "Send `tx` from the creator wallet within 30 minutes and before startBlock, or sign `typedData` and give the signature with `params` to any relayer.",
     tx: { chainId: 11155111, to: f, data, value: launchFee.toString() },
     launchFeeWei: launchFee.toString(),

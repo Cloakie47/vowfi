@@ -89,7 +89,7 @@ export const OPENAPI = {
         description: "Runs the Vowfi check, quotes the token's Uniswap v4 pool on V4Quoter and returns a Universal Router transaction for the buyer to sign.",
         parameters: [
           { name: "token", in: "query", required: true, schema: { type: "string" }, example: "nova.vowfi.eth" },
-          { name: "ethIn", in: "query", required: true, schema: { type: "string" }, example: "0.001" },
+          { name: "amountIn", in: "query", required: true, description: "Amount to spend in the token's pair currency (ETH, USDC or USDT; see pair in the check report). ethIn is accepted as an older name.", schema: { type: "string" }, example: "0.001" },
           { name: "buyer", in: "query", required: false, schema: { type: "string" } },
         ],
         responses: { "200": { description: "Quote and transaction, or a refusal with reasons (JSON)" } },
@@ -170,9 +170,10 @@ not price: a token can pass every check and still lose value.
 3. Do not trust the answer alone: read \`vaultOf(token)\` on the factory from \`vow.factory\`.
    Zero means not a Vowfi token. For a name, the name's address record must equal that vault.
 4. Apply your own rules. Refuse on \`fail\`; decide which warnings you accept.
-5. To buy, call \`prepare_buy\` (or GET ${SITE}/api/prepare-buy?token=<token>&ethIn=0.001).
+5. To buy, call \`prepare_buy\` (or GET ${SITE}/api/prepare-buy?token=<token>&amountIn=0.001).
    It re-checks the token, quotes the Uniswap v4 pool on V4Quoter and returns a Universal
-   Router transaction. Simulate it, then sign and send it yourself.
+   Router transaction. A token trades against ETH, USDC or USDT (\`pair\` in the report); for a
+   stablecoin pair, send the returned Permit2 \`approvals\` first. Simulate, then sign and send yourself.
 
 Optional: GET ${SITE}/api/proof/<token> runs five live enforcement tests (the creator tries to
 break the plan; each attempt is rejected by the contracts, with the error name).
