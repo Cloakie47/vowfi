@@ -1,0 +1,49 @@
+Ninth deployment demo run, factory 0x6B69e2AA1baC1bE207D14A04DF8163aD5D687f6c
+== Top up bidders with test ETH from a creator wallet
+  BIDDER_1 topped up to about 0.045 ETH: ok
+  BIDDER_2 topped up to about 0.045 ETH: ok
+  BIDDER_3 topped up to about 0.045 ETH: ok
+  BIDDER_4 topped up to about 0.045 ETH: ok
+== Test USDC for the bidders: swap a little test ETH on Uniswap v3 Sepolia (no real money)
+  BIDDER_1 already holds 130.538907 USDC
+  BIDDER_3 swaps 0.004 ETH: ok; holds 187.099149 USDC
+  BIDDER_4 already holds 180.484489 USDC
+  BIDDER_2 swaps 0.002 ETH: ok; holds 93.540511 USDC
+== Creators launch
+  CREATOR_A launches HODL on a ETH pair: ok tx 0x91329a5f472bd7d379ae205b82fe3868bdd2cc3ede90a0004e293868f15ea2a2
+  HODL: token 0x1FE86f988B78fF80F8216e8A4cbCf0D9398C495f, vault 0x72266002518FF297F94a3b445d59A31BA2E35fC7, auction 0x292A16C7c5C24374E4761050671Be5EDAC2655Ff, blocks 12274964 to 12275014
+  CREATOR_B launches DDOG on a USDC pair: ok tx 0x8ba52e782e7ec412d3a1cc5cb5cc3b44eb515cddf7a30c61788b2f0789506ec4
+  DDOG: token 0x30513d416E3f170237b16A75024AF9a7Ce6E7A13, vault 0x5476Ee2937e8BEd62bea5e4BF81ff8B4fE088990, auction 0xB9De719AEdB0183AB641BA6fEEf90E1FfBBB9d44, blocks 12274965 to 12275015
+== Bidders bid (HODL in ETH, DDOG in USDC through Permit2)
+  BIDDER_1 bids 0.03 ETH on HODL at max 0.000000029999999999 ETH/token: ok
+  BIDDER_2 bids 0.02 ETH on HODL at max 0.000000039999999999 ETH/token: FAILED reverted
+  BIDDER_1 bids 120 USDC on DDOG at max 0.000029 USDC/token: ok
+  BIDDER_3 bids 120 USDC on DDOG at max 0.000039 USDC/token: ok
+  BIDDER_3 bids 0.02 ETH on HODL at max 0.000000049999999999 ETH/token: ok
+  BIDDER_4 bids 150 USDC on DDOG at max 0.000024 USDC/token: ok
+  BIDDER_4 bids 0.02 ETH on HODL at max 0.000000029999999999 ETH/token: ok
+== Auctions end; keepers create the pools
+HODL auction ended: graduated true, raised 0.069999999999999999 ETH
+  BIDDER_1 bid #0 (0.03 ETH): settled ok claimed; holds 3000000.000000000000001664 HODL
+  BIDDER_3 bid #1 (0.02 ETH): settled ok claimed; holds 2000000.000000000000001109 HODL
+  BIDDER_4 bid #2 (0.02 ETH): settled ok claimed; holds 2000000.000000000000001109 HODL
+  HODL pool created by a keeper: ok tx 0x7525d45ddc90900161256b7bc14e53c77ea8157ea0048b0f2ed1c8eb44bf7080
+  HODL vault bound to its locked pool (LP #42963): ok
+  HODL creator's up-front share released: ok
+  HODL creator keeps 1400000.000000000000000776 of 10000000; burned 85299999.999999996675743626
+DDOG auction ended: graduated true, raised 389.999999 USDC
+  BIDDER_1 bid #0 (120 USDC): settled ok claimed; holds 12000000.000040036913918922 DDOG
+  BIDDER_3 bid #1 (120 USDC): settled ok claimed; holds 12000000.000040036913918922 DDOG
+  BIDDER_4 bid #2 (150 USDC): settled ok claimed; holds 15000000.000050046142398652 DDOG
+  DDOG pool created by a keeper: ok tx 0xedf06c934902779814f8c8388c170a61e27b5b142e9dba3ef71bc90bee8363f8
+  DDOG vault bound to its locked pool (LP #42964): ok
+  DDOG creator's up-front share released: ok
+  DDOG creator keeps 7800000.000026023994047299 of 10000000; burned 18100000.099123448888802176
+== Buyers trade through Uniswap after the Vowfi check
+  BIDDER_2 buys HODL with 0.003 ETH (check: caution, quoted 283629): ok, received 283628.922237380634295864 HODL, tx 0x57723ae2a6cbdbfb2b20f7d8f53fe8527926de79fdef585e9e860c7f36b8ed04
+    approval: Approve USDC for Permit2: ok
+    approval: Allow USDC through Permit2: ok
+  BIDDER_2 buys DDOG with 20 USDC (check: pass, quoted 1874272): ok, received 1874271.844383032468542712 DDOG, tx 0xeae9e36642046258388e2d116286b4fa0fb1684c4c47750cc8fb30a9afa98386
+    approval: Allow USDC through Permit2: ok
+  BIDDER_4 buys DDOG with 10 USDC (check: pass, quoted 864026): ok, received 864026.027361579655347924 DDOG, tx 0x2dc99e78a40f7f9443e33c6a675baf39b6b6abc9a108dfbe62365ba4991d7aa0
+log written to deployments/demo-v9.txt

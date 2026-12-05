@@ -115,3 +115,11 @@ Full agent run (`deployments/live-run-v10.log`), demo tokens NOVA `0x1D29f80507a
 - Vowfi revenue: the 2% raise fee and 2% sale fee went to the treasury (0.0186 ETH from NOVA, 0.0041 ETH from FLUX).
 
 An earlier attempt with LUNA and BOLT (`deployments/live-run-v9.log`) failed because the bidder test wallets had run out of ETH: no bids met the minimum, so both auctions failed. They remain on the site as real failed launches.
+
+## Ninth deployment, live (December 5, 2026): ETH, USDC or USDT pairs
+
+Factory `0x6B69e2AA1baC1bE207D14A04DF8163aD5D687f6c`, vowfi.eth re-pointed to registry `0xc0379852EAeeA8aEAC8f5dbfA22c65802B5eF569`. A creator now picks the pool pair at launch: ETH, Circle's Sepolia USDC or a Sepolia test USDT. Bids, trading fees, creator proceeds and keeper tips are paid in that currency.
+
+Demo run (`deployments/demo-v9.txt`): HODL on an ETH pair (0.07 ETH raised) and DDOG on a USDC pair (390 USDC raised). Bidders got test USDC by swapping test ETH on Uniswap v3 Sepolia, bid through Permit2, and bought after the pools went live (20 USDC bought 1,874,272 DDOG).
+
+Two earlier attempts on this code were left unpublished (`deployments/sepolia-v9.json`, `sepolia-v10.json`). In the first, the run script bid before the auctions opened. The second showed a real risk: Uniswap's LBP strategy creates the pool inside a try/catch, so a `migrate` call with an estimated gas limit can take the cheaper failure path, which returns the raise to the vault and ends the launch without a pool. The site and scripts now always send `migrate` with at least 8,000,000 gas.

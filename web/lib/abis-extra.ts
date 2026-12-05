@@ -32,6 +32,8 @@ export const ccaAbi = parseAbi([
 ]);
 
 export const lbpStrategyAbi = parseAbi(["function migrate(address initializer)"]);
+/// Gas for migrate: pool creation runs inside a try/catch, so too little gas recovers the funds without a pool.
+export const MIGRATE_GAS = 8_000_000n;
 
 export const poolManagerAbi = parseAbi(["function extsload(bytes32 slot) view returns (bytes32)"]);
 

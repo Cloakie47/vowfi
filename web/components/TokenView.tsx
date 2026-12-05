@@ -6,7 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { type Address, isAddress, parseUnits, zeroAddress } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { vowVaultAbi } from "@/lib/abis";
-import { ccaAbi, lbpStrategyAbi } from "@/lib/abis-extra";
+import { ccaAbi, lbpStrategyAbi, MIGRATE_GAS } from "@/lib/abis-extra";
 import { DEP, EXPLORER } from "@/lib/config";
 import { duration, pct, short, tokens } from "@/lib/format";
 import { money, parseQuote, poolPrice, q96Price, q96ToNumber, stepsPerUnit } from "@/lib/pairs";
@@ -525,9 +525,11 @@ function AuctionPanel({ d, onDone }: { d: TokenData; onDone: () => void }) {
   async function createPool() {
     let id = await findLockedPosition(c!, d.token, a.endBlock);
     if (id === undefined) {
+      // Uniswap's strategy catches a failed pool creation and returns the funds instead, so a low gas limit
+      // ends the launch without a pool. Always send enough.
       const ok = await tx.send("Create pool", {
         address: DEP!.lbpStrategy, abi: lbpStrategyAbi, functionName: "migrate", args: [a.address],
-      });
+      }, MIGRATE_GAS);
       if (!ok) return;
       id = await findLockedPosition(c!, d.token, a.endBlock);
     }
