@@ -15,6 +15,7 @@ interface ILockFactory {
 
 interface ILockVault {
     function creator() external view returns (address);
+    function quote() external view returns (address);
 }
 
 interface ILockPositionManager {
@@ -26,9 +27,10 @@ interface ILockPositionManager {
 /// @title VowLiquidityLock
 /// @notice Receives the Uniswap v4 LP position NFTs from every Vowfi launch and holds them forever.
 ///         It has no function that can move, burn or withdraw a position or its liquidity.
-///         Anyone can collect the swap fees a position has earned: 80% of the ETH goes to the token's
-///         creator (income from trading, not from selling), 20% to the Vowfi treasury, and the token
-///         side is burned. The split is a constant: nobody can change it.
+///         Anyone can collect the swap fees a position has earned: 80% of the ETH (or the stablecoin, for
+///         a USDC or USDT pair) goes to the token's creator (income from trading, not from selling), 20% to
+///         the Vowfi treasury, and the token side is burned. The split is a constant: nobody can change it.
+///         Names with "eth" below mean the pool's quote currency.
 contract VowLiquidityLock is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -76,16 +78,21 @@ contract VowLiquidityLock is ReentrancyGuard {
         if (pm.ownerOf(lpTokenId) != address(this)) revert NotVowfiPosition();
         (PoolKey memory k,) = pm.getPoolAndPositionInfo(lpTokenId);
         address token = Currency.unwrap(k.currency1);
+        address quote = Currency.unwrap(k.currency0);
         address vault = ILockFactory(factory).vaultOf(token);
-        if (Currency.unwrap(k.currency0) != address(0) || vault == address(0)) revert NotVowfiPosition();
+        if (vault == address(0)) {
+            (token, quote) = (quote, token);
+            vault = ILockFactory(factory).vaultOf(token);
+        }
+        if (vault == address(0) || ILockVault(vault).quote() != quote) revert NotVowfiPosition();
 
-        uint256 ethBefore = address(this).balance;
+        uint256 ethBefore = _balance(quote);
         uint256 tokBefore = IERC20(token).balanceOf(address(this));
         bytes[] memory params = new bytes[](2);
         params[0] = abi.encode(lpTokenId, uint256(0), uint128(0), uint128(0), bytes(""));
         params[1] = abi.encode(k.currency0, k.currency1, address(this));
         pm.modifyLiquidities(abi.encode(abi.encodePacked(DECREASE_LIQUIDITY, TAKE_PAIR), params), block.timestamp);
-        eth = address(this).balance - ethBefore;
+        eth = _balance(quote) - ethBefore;
         tokens = IERC20(token).balanceOf(address(this)) - tokBefore;
 
         address creator = ILockVault(vault).creator();
@@ -97,14 +104,22 @@ contract VowLiquidityLock is ReentrancyGuard {
         uint256 toCreator = eth - toTreasury;
         if (toCreator > 0) {
             ethFeesPaid[token] += toCreator;
-            (bool ok,) = creator.call{value: toCreator}("");
-            if (!ok) revert EthTransferFailed();
+            _send(quote, creator, toCreator);
         }
         if (toTreasury > 0) {
             ethFeesToTreasury[token] += toTreasury;
-            (bool ok,) = ILockFactory(factory).treasury().call{value: toTreasury}("");
-            if (!ok) revert EthTransferFailed();
+            _send(quote, ILockFactory(factory).treasury(), toTreasury);
         }
         emit FeesCollected(token, lpTokenId, creator, toCreator, toTreasury, tokens);
+    }
+
+    function _balance(address quote) internal view returns (uint256) {
+        return quote == address(0) ? address(this).balance : IERC20(quote).balanceOf(address(this));
+    }
+
+    function _send(address quote, address to, uint256 amount) internal {
+        if (quote != address(0)) return IERC20(quote).safeTransfer(to, amount);
+        (bool ok,) = to.call{value: amount}("");
+        if (!ok) revert EthTransferFailed();
     }
 }
