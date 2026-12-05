@@ -31,7 +31,7 @@ export function TokenPage({ params }: { params: Promise<{ token: string }> }) {
   );
 }
 
-type Tab = "actions" | "plan" | "sales" | "ens" | "holders";
+type Tab = "actions" | "plan" | "sales" | "tests" | "ens" | "holders";
 
 export function TokenDetail({ token, onClose }: { token: string; onClose?: () => void }) {
   const c = usePublicClient();
@@ -92,14 +92,14 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
         <dd>at most {pct(d.plan.capBps)} every {duration(d.plan.period)}, {duration(d.plan.notice)} notice</dd>
       </dl>
 
-      <SafetyCard d={d} />
-      <RulesProof d={d} />
+      <SafetyCard d={d} onTests={() => setTab("tests")} />
 
       <div className="mt-6 flex gap-5 border-b border-zinc-200 text-sm">
         {([
           ["actions", "Actions"],
           ["plan", "Plan"],
           ["sales", `Sales`],
+          ["tests", "Tests"],
           ["holders", "Holders"],
           ["ens", "ENS"],
         ] as [Tab, string][]).map(([k, l]) => (
@@ -133,6 +133,7 @@ export function TokenDetail({ token, onClose }: { token: string; onClose?: () =>
           </div>
         )}
         {tab === "sales" && <History d={d} />}
+        {tab === "tests" && <RulesProof d={d} />}
         {tab === "ens" && <EnsPanel d={d} />}
         {tab === "holders" && <HoldersPanel d={d} />}
       </div>
@@ -171,7 +172,7 @@ function Check({ ok, children }: { ok: boolean | "info"; children: React.ReactNo
   );
 }
 
-function SafetyCard({ d }: { d: TokenData }) {
+function SafetyCard({ d, onTests }: { d: TokenData; onTests: () => void }) {
   const within = d.plan.capBps <= d.limits.capBps && d.plan.notice >= d.limits.notice;
   return (
     <div className="mt-5 rounded-xl bg-zinc-50 p-4">
@@ -207,6 +208,11 @@ function SafetyCard({ d }: { d: TokenData }) {
           </Check>
         )}
         <Check ok="info">Wallets the creator never used here cannot be checked by anyone</Check>
+        <Check ok="info">
+          Want proof? The{" "}
+          <button onClick={onTests} className="text-blue-600 hover:underline">Tests tab</button>{" "}
+          tries five ways to break the plan, live against the contracts
+        </Check>
       </ul>
     </div>
   );
@@ -218,43 +224,56 @@ function RulesProof({ d }: { d: TokenData }) {
   const q = useQuery({
     queryKey: ["proof", d.vault, d.block.number.toString()],
     enabled: !!client,
+    placeholderData: (prev) => prev, // keep the list (and any open test) while the next block's answer loads
     queryFn: () => rulesProof(client!, {
       vault: d.vault, token: d.token, creator: d.creator, symbol: d.symbol, held: d.held, maxCapBps: Number(d.maxCapBps),
     }),
   });
   const rejected = q.data?.filter((a) => a.result === "rejected").length ?? 0;
   return (
-    <div className="mt-4 rounded-xl border-2 border-red-200 bg-red-50/40 p-4">
-      <div className="mb-1 flex items-center justify-between">
-        <span className="text-sm font-semibold">Five live enforcement tests</span>
+    <div className="rounded-xl bg-zinc-50 p-4">
+      <div className="mb-1 flex items-center justify-between gap-3">
+        <span className="text-sm font-medium">Five live enforcement tests</span>
         {q.data && (
-          <span className={`rounded-full px-2 py-0.5 text-xs font-semibold ${rejected === q.data.length ? "bg-red-600 text-white" : "bg-amber-100 text-amber-800"}`}>
-            {rejected} of {q.data.length} rejected by the contracts
+          <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${rejected === q.data.length ? "bg-red-600 text-white" : "bg-amber-100 text-amber-800"}`}>
+            {rejected} of {q.data.length} rejected
           </span>
         )}
       </div>
-      <p className="mb-3 text-xs text-zinc-500">
-        Five specific attempts to break the plan, simulated live from the creator&apos;s own address on Sepolia (nothing is
-        sent). They show these five rules hold; they are not proof that no other attack exists. Run them yourself:{" "}
-        <span className="mono">node scripts/rules-proof.mjs {d.ensName || d.token}</span>
+      <p className="mb-2.5 text-xs text-zinc-500">
+        The creator tries to break the plan; the contracts refuse. Simulated live on Sepolia, nothing is sent. Tap a test for details.
       </p>
       {q.isLoading && <p className="text-sm text-zinc-500">Asking the contracts...</p>}
       {q.error && <p className="text-sm text-zinc-500">Could not reach the chain right now. Try again in a moment.</p>}
-      <ul className="space-y-2">
+      <ul className="divide-y divide-zinc-200/70">
         {q.data?.map((a) => (
-          <li key={a.title} className="rounded-lg bg-white p-2.5 text-sm shadow-sm">
-            <div className="flex items-start justify-between gap-3">
-              <span className="font-medium">{a.title}</span>
-              {a.result === "rejected"
-                ? <span className="shrink-0 rounded bg-red-600 px-1.5 py-0.5 text-xs font-bold text-white">REJECTED: {a.error}</span>
-                : <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-xs font-bold text-amber-800">ALLOWED</span>}
-            </div>
-            <div className="mono mt-0.5 text-xs text-zinc-400">{a.call}</div>
-            {a.meaning && <div className="mt-1 text-xs text-zinc-700">{a.meaning}</div>}
-            {a.evidence && <div className="mt-1 text-xs text-zinc-500">{a.evidence}</div>}
+          <li key={a.title}>
+            <details className="group py-1.5">
+              <summary className="flex cursor-pointer list-none items-center gap-2.5 text-sm [&::-webkit-details-marker]:hidden">
+                <span className={`grid h-4 w-4 shrink-0 place-items-center rounded-full text-[10px] font-bold text-white ${a.result === "rejected" ? "bg-red-500" : "bg-amber-500"}`}>
+                  {a.result === "rejected" ? "×" : "!"}
+                </span>
+                <span className="min-w-0 flex-1 text-zinc-700">{a.title}</span>
+                <span className={`mono shrink-0 text-xs ${a.result === "rejected" ? "text-red-600" : "text-amber-700"}`}>
+                  {a.result === "rejected" ? a.error : "allowed"}
+                </span>
+                <span className="shrink-0 text-xs text-zinc-400 transition group-open:rotate-90">&rsaquo;</span>
+              </summary>
+              <div className="mt-1.5 mb-1 ml-6.5 space-y-1 text-xs">
+                <div className="mono break-all text-zinc-400">{a.call}</div>
+                {a.meaning && <div className="text-zinc-700">{a.meaning}</div>}
+                {a.evidence && <div className="text-zinc-500">{a.evidence}</div>}
+              </div>
+            </details>
           </li>
         ))}
       </ul>
+      {q.data && (
+        <p className="mt-2.5 text-xs text-zinc-400">
+          These five rules hold; this is not proof that no other attack exists. Run them yourself:{" "}
+          <span className="mono break-all">node scripts/rules-proof.mjs {d.ensName || d.token}</span>
+        </p>
+      )}
     </div>
   );
 }
