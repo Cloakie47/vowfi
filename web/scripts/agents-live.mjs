@@ -54,7 +54,8 @@ async function sendOnce(name, req) {
   try {
     const { request } = await pc.simulateContract({ ...req, account: w.account });
     const gas = await pc.estimateContractGas({ ...req, account: w.account });
-    const hash = await w.writeContract({ ...request, gas: (gas * 16n) / 10n });
+    const est = (gas * 16n) / 10n; // req.gas is a floor (migrate needs it, see lib/abis-extra.ts)
+    const hash = await w.writeContract({ ...request, gas: req.gas && req.gas > est ? req.gas : est });
     const r = await pc.waitForTransactionReceipt({ hash });
     return { ok: r.status === "success", gas: r.gasUsed, hash, logs: r.logs };
   } catch (e) {
@@ -189,7 +190,7 @@ await untilBlock((A.endBlock > B.endBlock ? A.endBlock : B.endBlock) + 2n);
 for (const [t, label] of [[A, "LUNA"], [B, "BOLT"]]) {
   await send("KEEPER_1", { address: t.auction, abi: cca, functionName: "checkpoint" });
   await settleAll(t, label);
-  const m = await send("KEEPER_1", { address: dep.lbpStrategy, abi: parseAbi(["function migrate(address)"]), functionName: "migrate", args: [t.auction] });
+  const m = await send("KEEPER_1", { address: dep.lbpStrategy, abi: parseAbi(["function migrate(address)"]), functionName: "migrate", args: [t.auction], gas: 8_000_000n });
   note(`  ${label} pool created by keeper: ${m.ok ? "ok gas " + m.gas + " tx " + m.hash : "FAILED " + m.err}`);
   const pmAbi = parseAbi(["event Transfer(address indexed from, address indexed to, uint256 indexed id)"]);
   const minted = await pc.getContractEvents({ address: dep.positionManager, abi: pmAbi, eventName: "Transfer", args: { from: zeroAddress, to: dep.liquidityLock }, fromBlock: t.endBlock });

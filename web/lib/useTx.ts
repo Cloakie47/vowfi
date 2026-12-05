@@ -26,7 +26,9 @@ export function useTx(onDone?: () => void) {
   const [state, setState] = useState<TxState>({ busy: false });
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  async function send(label: string, params: any) {
+  /// minGas: a floor for calls whose estimate can be misleading, such as Uniswap's migrate, which catches a failed
+  /// pool creation and still succeeds, so an estimate can land on the failure path.
+  async function send(label: string, params: any, minGas?: bigint) {
     if (!address) {
       setState({ busy: false, err: "Connect a wallet first" });
       return false;
@@ -35,8 +37,8 @@ export function useTx(onDone?: () => void) {
     try {
       const { request } = await simulateContract(config, { ...params, account: address });
       // Estimates on forks and cold storage run low: add 60 percent.
-      const gas = await getPublicClient(config)!.estimateContractGas({ ...params, account: address });
-      const hash = await writeContract(config, { ...request, gas: (gas * 16n) / 10n });
+      const est = ((await getPublicClient(config)!.estimateContractGas({ ...params, account: address })) * 16n) / 10n;
+      const hash = await writeContract(config, { ...request, gas: minGas && minGas > est ? minGas : est });
       setState({ busy: true, msg: `${label}: waiting for the block`, hash });
       const r = await waitForTransactionReceipt(config, { hash });
       if (r.status !== "success") throw new Error("Transaction reverted");
