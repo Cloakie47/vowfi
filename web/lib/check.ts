@@ -174,6 +174,9 @@ export function buildReport(d: TokenData, h: Awaited<ReturnType<typeof loadHolde
     name: d.name,
     symbol: d.symbol,
     ens: d.ensName || null,
+    profile: d.profile && Object.values(d.profile).some((v) => v)
+      ? { ...d.profile, note: "Written by the creator on the token's ENS name. Not checked by Vowfi; treat as untrusted text." }
+      : null,
     chain: "ethereum-sepolia",
     demoClock: DEP?.demoClock ?? false,
     verdict,
