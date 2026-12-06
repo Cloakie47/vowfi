@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useState } from "react";
 import type { Stage } from "@/lib/vow";
 
 export const STAGES: Record<Stage, { label: string; cls: string; dot: string }> = {
@@ -17,13 +20,25 @@ export function StageTag({ stage }: { stage: Stage }) {
   );
 }
 
-const HUES = ["bg-[#c2378a]", "bg-[#d9721a]", "bg-[#12805c]", "bg-[#1f7fb8]", "bg-[#5b3fd1]", "bg-[#2b54f5]"];
+const HUES: [string, string][] = [
+  ["#ff7ab6", "#c2378a"],
+  ["#ffb35c", "#d9721a"],
+  ["#4fd8a4", "#12805c"],
+  ["#5cc4ff", "#1f6fb8"],
+  ["#a08bff", "#5b3fd1"],
+  ["#7d9bff", "#2b54f5"],
+];
+
+export function hueFor(symbol: string) {
+  return HUES[[...symbol].reduce((a, ch) => a + ch.charCodeAt(0), 0) % HUES.length];
+}
+
 export function Avatar({ symbol, size = 32 }: { symbol: string; size?: number }) {
-  const h = HUES[[...symbol].reduce((a, ch) => a + ch.charCodeAt(0), 0) % HUES.length];
+  const [a, b] = hueFor(symbol);
   return (
     <span
-      className={`${h} inline-grid shrink-0 place-items-center rounded-full font-semibold text-white`}
-      style={{ width: size, height: size, fontSize: size * 0.38 }}
+      className="inline-grid shrink-0 place-items-center rounded-full font-semibold text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_1px_2px_rgba(15,27,51,0.2)]"
+      style={{ width: size, height: size, fontSize: size * 0.36, background: `linear-gradient(140deg, ${a}, ${b})` }}
     >
       {symbol.slice(0, 2)}
     </span>
@@ -55,6 +70,44 @@ export function Bar({ value }: { value: number }) {
         <span className="block h-1.5 rounded-full bg-vow" style={{ width: `${v * 100}%` }} />
       </span>
       <span className="text-xs text-mute tabular-nums">{(v * 100).toFixed(1)}%</span>
+    </span>
+  );
+}
+
+/// Seconds since epoch, ticking once a second (client only; starts at 0 on the server render).
+export function useNow() {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    setNow(Math.floor(Date.now() / 1000));
+    const id = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
+    return () => clearInterval(id);
+  }, []);
+  return now;
+}
+
+export function clock(seconds: number) {
+  const s = Math.max(0, Math.floor(seconds));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const sec = s % 60;
+  if (d) return `${d}d ${h}h`;
+  if (h) return `${h}h ${m}m`;
+  return `${m}:${String(sec).padStart(2, "0")}`;
+}
+
+/// "Sale starts in 1:42" / "Sale ends in 3:10", from an announced window.
+export function WindowCountdown({ start, end, className = "" }: { start: bigint; end: bigint; className?: string }) {
+  const now = useNow();
+  if (!now || end === 0n) return null;
+  const s = Number(start);
+  const e = Number(end);
+  if (now >= e) return null;
+  const before = now < s;
+  return (
+    <span className={`tabular-nums ${className}`}>
+      {before ? "Sale starts in " : "Sale ends in "}
+      <span className="font-semibold">{clock(before ? s - now : e - now)}</span>
     </span>
   );
 }

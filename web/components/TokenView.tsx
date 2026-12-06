@@ -2,7 +2,7 @@
 
 import { use, useState } from "react";
 import Link from "next/link";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { type Address, isAddress, parseUnits, zeroAddress } from "viem";
 import { useAccount, usePublicClient } from "wagmi";
 import { vowVaultAbi } from "@/lib/abis";
@@ -12,8 +12,8 @@ import { compact, duration, pct, short, tokens } from "@/lib/format";
 import { money, parseQuote, poolPrice, q96Price, q96ToNumber, stepsPerUnit } from "@/lib/pairs";
 import { permit2Steps } from "@/lib/permit2";
 import { loadHolders } from "@/lib/holders";
-import { type TokenData, bidHints, findLockedPosition, loadToken, myBids, maxPerPiece, stageOf } from "@/lib/vow";
-import { Avatar, Bar, StageTag } from "./ui";
+import { type Stage, type Summary, type TokenData, bidHints, findLockedPosition, loadToken, myBids, maxPerPiece, stageOf } from "@/lib/vow";
+import { Avatar, Bar, hueFor, StageTag, WindowCountdown } from "./ui";
 import { useTx } from "@/lib/useTx";
 import { prepareBuy, routerAbi } from "@/lib/buy";
 import { vowLiquidityLockAbi } from "@/lib/abis";
@@ -26,138 +26,232 @@ import { encodeFunctionData, parseAbi } from "viem";
 
 export function TokenPage({ params }: { params: Promise<{ token: string }> }) {
   const { token } = use(params);
-  return (
-    <div className="mx-auto max-w-3xl rounded-2xl border border-line bg-panel p-6">
-      <TokenDetail token={token} />
-    </div>
-  );
+  return <TokenDetail token={token} />;
 }
 
 type Tab = "actions" | "plan" | "sales" | "tests" | "ens" | "holders";
 
-export function TokenDetail({ token, onClose }: { token: string; onClose?: () => void }) {
+/// Name, symbol and stage from the launches list the explore page already loaded, so the header paints at once
+/// while the full token read (which can take a while on a public RPC) finishes.
+function useCachedSummary(token: string): Summary | undefined {
+  const qc = useQueryClient();
+  const data = qc.getQueryData<{ items: Summary[] }>(["launches", DEP?.factory]);
+  return data?.items.find((t) => t.token.toLowerCase() === token.toLowerCase());
+}
+
+function Crumbs({ token }: { token: string }) {
+  return (
+    <div className="mb-5 flex items-center justify-between gap-3 text-sm">
+      <Link href="/app" className="inline-flex items-center gap-1.5 text-mute hover:text-ink">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="m15 18-6-6 6-6" /></svg>
+        All launches
+      </Link>
+      <a href={`${EXPLORER}/token/${token}`} target="_blank" rel="noreferrer" className="rounded-lg px-2.5 py-1.5 text-mute hover:bg-line-soft hover:text-ink">
+        View on Etherscan
+      </a>
+    </div>
+  );
+}
+
+function Hero({ name, symbol, ens, stage, pair, note, pic, children }: {
+  name: string; symbol: string; ens?: string; stage?: Stage; pair?: string; note?: string; pic?: string | null; children?: React.ReactNode;
+}) {
+  const [a, b] = hueFor(symbol);
+  return (
+    <section className="relative overflow-hidden rounded-3xl border border-line bg-panel">
+      <div className="pointer-events-none absolute inset-x-0 top-0 h-36" style={{ background: `linear-gradient(115deg, ${a}38, ${b}12 55%, transparent)` }} aria-hidden />
+      <div className="pointer-events-none absolute -right-16 -top-24 h-64 w-64 rounded-full opacity-30 blur-3xl" style={{ background: a }} aria-hidden />
+      <div className="relative px-5 pb-6 pt-8 sm:px-8">
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end">
+          <div className="w-fit rounded-full bg-panel p-1.5 shadow-sm ring-1 ring-line">
+            <SafeImage src={pic ?? null} className="h-16 w-16 rounded-full object-cover" fallback={<Avatar symbol={symbol} size={64} />} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <h1 className="display text-3xl font-semibold sm:text-4xl">
+              {name} <span className="font-normal text-faint">${symbol}</span>
+            </h1>
+            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+              {stage && <StageTag stage={stage} />}
+              {ens && <span className="rounded-md bg-paper px-2 py-1 font-medium text-ink-2">{ens}</span>}
+              {pair && <span className="rounded-md bg-paper px-2 py-1 text-ink-2">{pair}</span>}
+              {note && <span className="text-mute">{note}</span>}
+            </div>
+          </div>
+        </div>
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function Tile({ label, value, sub }: { label: string; value: React.ReactNode; sub?: React.ReactNode }) {
+  return (
+    <div className="rounded-2xl bg-paper/80 px-4 py-3.5">
+      <div className="text-xs text-mute">{label}</div>
+      <div className="display mt-1 text-xl font-semibold tabular-nums sm:text-2xl">{value}</div>
+      {sub && <div className="mt-1 text-xs text-faint">{sub}</div>}
+    </div>
+  );
+}
+
+export function TokenDetail({ token }: { token: string; onClose?: () => void }) {
   const c = usePublicClient();
   const [tab, setTab] = useState<Tab>("actions");
+  const cached = useCachedSummary(token);
   const q = useQuery({
     queryKey: ["token", token],
     enabled: !!c && !!DEP && isAddress(token),
     refetchInterval: 6_000,
     queryFn: () => loadToken(c!, token as Address),
   });
-  const top = (
-    <div className="-mx-6 -mt-6 mb-5 flex items-center gap-2 border-b border-line-soft px-5 py-3">
-      {onClose && (
-        <button onClick={onClose} className="rounded-md p-1.5 text-mute hover:bg-line-soft" aria-label="Close">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round"><path d="M6 6l12 12M18 6 6 18" /></svg>
-        </button>
-      )}
-      <div className="ml-auto flex items-center gap-1">
-        {onClose && (
-          <Link href={`/t/${token}`} className="rounded-md px-2 py-1 text-xs text-mute hover:bg-line-soft">Open full page</Link>
-        )}
-        <a href={`${EXPLORER}/token/${token}`} target="_blank" rel="noreferrer" className="rounded-md px-2 py-1 text-xs text-mute hover:bg-line-soft">Explorer</a>
+
+  if (!isAddress(token))
+    return (
+      <div className="mx-auto max-w-3xl">
+        <Crumbs token={token} />
+        <div className="rounded-2xl border border-line bg-panel p-6 text-sm">
+          <p className="font-medium">That isn&apos;t a token address.</p>
+          <Link href="/app" className="link mt-3 inline-block">See Vowfi launches</Link>
+        </div>
       </div>
-    </div>
-  );
-  if (!isAddress(token)) return <>{top}<p className="text-danger">Not a token address.</p></>;
-  if (q.isLoading) return <>{top}<TokenSkeleton /></>;
+    );
+  if (q.isLoading)
+    return (
+      <div className="mx-auto max-w-6xl">
+        <Crumbs token={token} />
+        {cached ? (
+          <Hero name={cached.name} symbol={cached.symbol} ens={cached.ens} stage={cached.stage} pair={`${cached.symbol}/${cached.quote.symbol}`}>
+            <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Tile label="Creator share" value={tokens(cached.allocation, 0)} />
+              <Tile label="Still in the vault" value={tokens(cached.held, 0)} />
+              <Tile label="Sold so far" value={tokens(cached.totalSold, 0)} />
+              <Tile label="Selling plan" value={`${pct(cached.plan.capBps)} / ${duration(cached.plan.period)}`} sub={`${duration(cached.plan.notice)} notice`} />
+            </div>
+          </Hero>
+        ) : (
+          <div className="rounded-3xl border border-line bg-panel p-8"><TokenSkeleton /></div>
+        )}
+        <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+          <div className="skeleton h-80 rounded-2xl" />
+          <div className="skeleton h-80 rounded-2xl" />
+        </div>
+        <p className="mt-4 text-xs text-faint">Reading the vault, plan, pool and history from Sepolia. Public RPCs can take a few seconds.</p>
+      </div>
+    );
   if (q.error)
     return (
-      <>
-        {top}
-        <div className="rounded-xl border border-danger/20 bg-[#fbecec] p-4 text-sm">
+      <div className="mx-auto max-w-3xl">
+        <Crumbs token={token} />
+        <div className="rounded-2xl border border-danger/20 bg-[#fbecec] p-5 text-sm">
           <p className="font-medium text-danger">Couldn&apos;t read this token from Sepolia.</p>
           <p className="mt-1 break-words text-ink-2">{String(q.error)}</p>
           <button onClick={() => void q.refetch()} className="btn-ghost mt-3">Try again</button>
         </div>
-      </>
+      </div>
     );
   if (!q.data)
     return (
-      <>
-        {top}
-        <div className="rounded-xl border border-line bg-paper p-5 text-sm">
+      <div className="mx-auto max-w-3xl">
+        <Crumbs token={token} />
+        <div className="rounded-2xl border border-line bg-panel p-6 text-sm">
           <p className="font-medium">This token wasn&apos;t launched with Vowfi.</p>
           <p className="mt-1 text-mute">The factory has no vault for it, so there is no selling plan to check.</p>
           <Link href="/app" className="link mt-3 inline-block">See Vowfi launches</Link>
         </div>
-      </>
+      </div>
     );
   const d = q.data;
   const refresh = () => void q.refetch();
   const sales = d.history.announced.length + d.history.slices.length + d.history.closed.length;
   const stg = stageOf(d.poolBound, d.current, d.block.timestamp);
+  const soldShare = Number(d.allocation) ? Number(d.totalSold) / Number(d.allocation) : 0;
 
   return (
-    <div>
-      {top}
-      <div className="flex items-center gap-3">
-        <SafeImage src={d.profile ? imageUrl(d.profile.avatar) : null} className="h-10 w-10 rounded-full object-cover"
-          fallback={<Avatar symbol={d.symbol} size={40} />} />
-        <h1 className="display text-2xl font-semibold">
-          {d.name} <span className="font-normal text-mute">${d.symbol}</span>
-        </h1>
-      </div>
-
-      <ProjectCard d={d} onSaved={refresh} />
-
-      <dl className="mt-5 grid grid-cols-[150px_minmax(0,1fr)] items-center gap-y-3 text-sm">
-        <dt className="text-mute">Status</dt>
-        <dd><StageTag stage={stg} /> <span className="ml-2 text-xs text-mute">{stageText(d)}</span></dd>
-        {d.ensName && (<><dt className="text-mute">ENS name</dt><dd className="font-medium">{d.ensName}</dd></>)}
-        <dt className="text-mute">Creator</dt><dd><Addr a={d.creator} /></dd>
-        <dt className="text-mute">Vault</dt><dd><Addr a={d.vault} /></dd>
-        <dt className="text-mute">Launched</dt><dd>block {d.launchBlock.toString()}</dd>
-        <dt className="text-mute">Creator share sold</dt>
-        <dd><Bar value={Number(d.totalSold) / Number(d.allocation)} /></dd>
-        <dt className="text-mute">Selling plan</dt>
-        <dd>at most {pct(d.plan.capBps)} every {duration(d.plan.period)}, {duration(d.plan.notice)} notice</dd>
-      </dl>
-
-      <SafetyCard d={d} onTests={() => setTab("tests")} />
-
-      <div className="mt-6 -mx-1 flex gap-5 overflow-x-auto whitespace-nowrap border-b border-line px-1 text-sm [scrollbar-width:none]" role="tablist">
-        {([
-          ["actions", "Actions"],
-          ["plan", "Plan"],
-          ["sales", `Sales`],
-          ["tests", "Tests"],
-          ["holders", "Holders"],
-          ["ens", "ENS"],
-        ] as [Tab, string][]).map(([k, l]) => (
-          <button key={k} onClick={() => setTab(k)}
-            role="tab" aria-selected={tab === k} className={`shrink-0 border-b-2 pb-2.5 ${tab === k ? "border-vow font-medium text-vow" : "border-transparent text-mute hover:text-ink"}`}>
-            {l}
-            {k === "sales" && <span className="ml-1.5 rounded bg-line-soft px-1.5 text-xs text-faint">{sales}</span>}
-          </button>
-        ))}
-      </div>
-
-      <div className="pt-5">
-        {tab === "actions" && (
-          <div className="space-y-6">
-            <SalePanel d={d} onDone={refresh} />
-            {d.auction && <AuctionPanel d={d} onDone={refresh} />}
-            {d.poolBound && <BuyPanel d={d} onDone={refresh} />}
-            {d.poolBound && <PoolPanel d={d} onDone={refresh} />}
-            <CreatorPanel d={d} onDone={refresh} />
+    <div className="mx-auto max-w-6xl">
+      <Crumbs token={token} />
+      <Hero name={d.name} symbol={d.symbol} ens={d.ensName} stage={stg} pair={`${d.symbol}/${d.quote.symbol}`} note={stageText(d)}
+        pic={d.profile ? imageUrl(d.profile.avatar) : null}>
+        <div className="mt-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          <Tile label="Creator share" value={tokens(d.allocation, 0)} sub={`${d.symbol}, locked in the vault`} />
+          <Tile label="Still in the vault" value={tokens(d.held, 0)} sub={`${tokens(d.totalBurned, 0)} unsold burned at launch`} />
+          <Tile label="Sold so far" value={`${(soldShare * 100).toFixed(1)}%`} sub={<span className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-line"><span className="block h-full rounded-full bg-vow" style={{ width: `${Math.min(100, soldShare * 100)}%` }} /></span>} />
+          <Tile label="Selling plan" value={`${pct(d.plan.capBps)} / ${duration(d.plan.period)}`} sub={`${duration(d.plan.notice)} notice, ${duration(d.plan.window)} sale`} />
+        </div>
+        {d.current.end !== 0n && (stg === "announced" || stg === "selling") && (
+          <div className={`mt-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded-2xl px-4 py-3 text-sm ${stg === "selling" ? "bg-vow-soft text-vow-deep" : "bg-notice-soft text-[#8a5a0b]"}`}>
+            <span className="relative flex h-2 w-2" aria-hidden>
+              <span className={`absolute inline-flex h-full w-full animate-ping rounded-full opacity-60 ${stg === "selling" ? "bg-vow" : "bg-notice"}`} />
+              <span className={`relative inline-flex h-2 w-2 rounded-full ${stg === "selling" ? "bg-vow" : "bg-notice"}`} />
+            </span>
+            <span className="font-medium">{stg === "selling" ? "Creator sale running" : "Creator sale announced"}</span>
+            <span>{tokens(d.current.amount, 0)} {d.symbol}, {tokens(d.current.sold, 0)} sold</span>
+            <WindowCountdown start={d.current.start} end={d.current.end} className="ml-auto" />
           </div>
         )}
-        {tab === "plan" && (
-          <div className="space-y-3">
-            <PlanTable plan={d.plan} limits={d.limits} />
-            {d.pendingCapBps > 0 && (
-              <p className="text-sm text-amber-700">
-                The creator asked to loosen the cap to {pct(d.pendingCapBps)}. It can apply after{" "}
-                {new Date(Number(d.pendingCapAt) * 1000).toLocaleString()}.
-              </p>
+      </Hero>
+
+      <div className="mt-6 grid gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:items-start">
+        <div className="min-w-0">
+          <ProjectCard d={d} onSaved={refresh} />
+
+          <div className="mt-2 -mx-1 flex gap-1 overflow-x-auto px-1 pb-1 [scrollbar-width:none]" role="tablist" aria-label="Token sections">
+            {([
+              ["actions", "Trade & act"],
+              ["plan", "Plan"],
+              ["sales", "Sales"],
+              ["tests", "Tests"],
+              ["holders", "Holders"],
+              ["ens", "ENS"],
+            ] as [Tab, string][]).map(([k, l]) => (
+              <button key={k} onClick={() => setTab(k)} role="tab" aria-selected={tab === k}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-2 text-sm transition-colors ${
+                  tab === k ? "bg-ink font-medium text-white shadow-sm" : "text-mute hover:bg-line-soft hover:text-ink"}`}>
+                {l}
+                {k === "sales" && <span className={`rounded-full px-1.5 text-xs tabular-nums ${tab === k ? "bg-white/15 text-white" : "bg-line-soft text-faint"}`}>{sales}</span>}
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-4 rounded-2xl border border-line bg-panel p-5 sm:p-6">
+            {tab === "actions" && (
+              <div className="space-y-8">
+                <SalePanel d={d} onDone={refresh} />
+                {d.auction && <AuctionPanel d={d} onDone={refresh} />}
+                {d.poolBound && <BuyPanel d={d} onDone={refresh} />}
+                {d.poolBound && <PoolPanel d={d} onDone={refresh} />}
+                <CreatorPanel d={d} onDone={refresh} />
+              </div>
             )}
+            {tab === "plan" && (
+              <div className="space-y-3">
+                <PlanTable plan={d.plan} limits={d.limits} />
+                {d.pendingCapBps > 0 && (
+                  <p className="text-sm text-[#8a5a0b]">
+                    The creator asked to loosen the cap to {pct(d.pendingCapBps)}. It can apply after{" "}
+                    {new Date(Number(d.pendingCapAt) * 1000).toLocaleString()}.
+                  </p>
+                )}
+              </div>
+            )}
+            {tab === "sales" && <History d={d} />}
+            {tab === "tests" && <RulesProof d={d} />}
+            {tab === "ens" && <EnsPanel d={d} />}
+            {tab === "holders" && <HoldersPanel d={d} />}
           </div>
-        )}
-        {tab === "sales" && <History d={d} />}
-        {tab === "tests" && <RulesProof d={d} />}
-        {tab === "ens" && <EnsPanel d={d} />}
-        {tab === "holders" && <HoldersPanel d={d} />}
+        </div>
+
+        <aside className="space-y-4 lg:sticky lg:top-24">
+          <SafetyCard d={d} onTests={() => setTab("tests")} />
+          <div className="rounded-2xl border border-line bg-panel p-5 text-sm">
+            <div className="mb-3 font-medium">On chain</div>
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5">
+              <dt className="text-mute">Creator</dt><dd className="text-right"><Addr a={d.creator} /></dd>
+              <dt className="text-mute">Vault</dt><dd className="text-right"><Addr a={d.vault} /></dd>
+              <dt className="text-mute">Token</dt><dd className="text-right"><Addr a={d.token} /></dd>
+              <dt className="text-mute">Launched</dt><dd className="text-right tabular-nums text-ink-2">block {d.launchBlock.toString()}</dd>
+            </dl>
+          </div>
+        </aside>
       </div>
     </div>
   );
@@ -218,8 +312,8 @@ function Check({ ok, children }: { ok: boolean | "info"; children: React.ReactNo
 function SafetyCard({ d, onTests }: { d: TokenData; onTests: () => void }) {
   const within = d.plan.capBps <= d.limits.capBps && d.plan.notice >= d.limits.notice;
   return (
-    <div className="mt-5 rounded-xl bg-paper p-4">
-      <div className="mb-2.5 flex items-center justify-between">
+    <div className="rounded-2xl border border-line bg-panel p-5">
+      <div className="mb-3 flex items-center justify-between gap-3">
         <span className="text-sm font-medium">Rules check</span>
         <span className="text-xs text-mute">read from the chain, block {d.block.number.toString()}</span>
       </div>

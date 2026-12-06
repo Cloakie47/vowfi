@@ -134,8 +134,8 @@ export function LaunchForm() {
 
   return (
     <div className="space-y-6">
-      <div className="card grid grid-cols-1 gap-4 md:grid-cols-2">
-        <h2 className="font-semibold md:col-span-2">Token</h2>
+      <div className="grid grid-cols-1 gap-4 rounded-2xl border border-line bg-panel p-5 sm:p-7 md:grid-cols-2">
+        <div className="md:col-span-2 flex items-start gap-3"><span className="display grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-sm font-semibold text-white">1</span><span><h2 className="display text-lg font-semibold">Token</h2><span className="block text-sm text-mute">Name, symbol, ENS name and how much goes to your vault.</span></span></div>
         <Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Luna" /></Field>
         <Field label="Symbol"><input className="input" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="LUNA" /></Field>
         <Field label="ENS name (optional)">
@@ -159,8 +159,8 @@ export function LaunchForm() {
         </p>
       </div>
 
-      <div className="card grid grid-cols-1 gap-4 md:grid-cols-3">
-        <h2 className="font-semibold md:col-span-3">Uniswap auction</h2>
+      <div className="grid grid-cols-1 gap-4 rounded-2xl border border-line bg-panel p-5 sm:p-7 md:grid-cols-3">
+        <div className="md:col-span-3 flex items-start gap-3"><span className="display grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-sm font-semibold text-white">2</span><span><h2 className="display text-lg font-semibold">Uniswap auction</h2><span className="block text-sm text-mute">How the rest of the supply is sold and what the pool pairs with.</span></span></div>
         {pairs.length > 1 && (
           <div className="md:col-span-3 space-y-1">
             <span className="label">Pair: what your token trades against</span>
@@ -206,13 +206,13 @@ export function LaunchForm() {
         </p>
       </div>
 
-      <div className="card space-y-4">
-        <div className="flex items-center gap-3">
-          <h2 className="font-semibold">Selling plan</h2>
+      <div className="space-y-5 rounded-2xl border border-line bg-panel p-5 sm:p-7">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-start gap-3"><span className="display grid h-8 w-8 shrink-0 place-items-center rounded-full bg-ink text-sm font-semibold text-white">3</span><span><h2 className="display text-lg font-semibold">Selling plan</h2><span className="block text-sm text-mute">The rules your vault follows. Buyers read these before they buy.</span></span></div>
           <button className="btn-ghost text-xs" onClick={() => setPlan({ ...L })}>Reset to limits</button>
         </div>
         <p className="text-sm text-mute">
-          Sliders start at the safe limits and only move stricter. After launch you can tighten at once; loosening waits{" "}
+          Sliders start at the factory's limits and only move stricter. After launch you can tighten at once; loosening waits{" "}
           {duration(plan.loosenDelay)} and never goes past the limit.
         </p>
         <div className="grid gap-x-8 gap-y-3 md:grid-cols-2">
@@ -232,7 +232,7 @@ export function LaunchForm() {
             );
           })}
         </div>
-        <p className="text-sm">
+        <p className="rounded-xl bg-vow-soft/60 px-4 py-3.5 text-sm leading-relaxed text-ink-2">
           In plain words: you can sell at most <b>{pct(plan.capBps)}</b> of your share every{" "}
           <b>{duration(plan.period)}</b>, announced <b>{duration(plan.notice)}</b> ahead, sold evenly over{" "}
           <b>{duration(plan.window)}</b>, each piece moving the price at most <b>{pct(plan.impactBps)}</b>. Anything
@@ -240,8 +240,9 @@ export function LaunchForm() {
         </p>
       </div>
 
-      <div className="flex items-center gap-4">
-        <button className="btn" disabled={!ready || tx.busy} onClick={launch}>
+      <div className="sticky bottom-3 z-20 flex flex-wrap items-center gap-4 rounded-2xl border border-line bg-panel/90 px-5 py-4 shadow-[0_12px_32px_-12px_rgba(15,27,51,0.25)] backdrop-blur">
+        <span className="text-sm text-mute">One transaction. Launch fee 0.001 ETH plus gas, on Sepolia.</span>
+        <button className="btn btn-lg ml-auto" disabled={!ready || tx.busy} onClick={launch}>
           {address ? "Launch token" : "Connect a wallet to launch"}
         </button>
         <TxStatus s={tx} />
