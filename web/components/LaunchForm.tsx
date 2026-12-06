@@ -85,8 +85,8 @@ export function LaunchForm() {
     },
   });
 
-  if (!DEP) return <p className="text-zinc-500">Vowfi is not deployed on this network yet.</p>;
-  if (!plan || !limits.data) return <p className="text-zinc-500">Reading the safe limits from the factory...</p>;
+  if (!DEP) return <p className="text-mute">Vowfi is not deployed on this network yet.</p>;
+  if (!plan || !limits.data) return <p className="text-mute">Reading the safe limits from the factory...</p>;
   const L = limits.data;
 
   const ready = name && symbol && labelOk && !labelTaken.data && Number(supply) > 0 && address;
@@ -134,45 +134,45 @@ export function LaunchForm() {
 
   return (
     <div className="space-y-6">
-      <div className="card grid gap-4 md:grid-cols-2">
-        <h2 className="font-medium md:col-span-2">Token</h2>
+      <div className="card grid grid-cols-1 gap-4 md:grid-cols-2">
+        <h2 className="font-semibold md:col-span-2">Token</h2>
         <Field label="Name"><input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="Luna" /></Field>
         <Field label="Symbol"><input className="input" value={symbol} onChange={(e) => setSymbol(e.target.value.toUpperCase())} placeholder="LUNA" /></Field>
         <Field label="ENS name (optional)">
           <div className="flex items-center gap-2">
             <input className="input" value={label} onChange={(e) => setLabel(e.target.value)} placeholder="luna" />
-            <span className="text-sm text-zinc-500 whitespace-nowrap">.vowfi.eth</span>
+            <span className="text-sm text-mute whitespace-nowrap">.vowfi.eth</span>
           </div>
-          {!labelOk && <span className="text-xs text-red-600">3 to 32 letters, numbers or dashes</span>}
-          {labelTaken.data && <span className="text-xs text-red-600">Already taken</span>}
+          {!labelOk && <span className="text-xs text-danger">3 to 32 letters, numbers or dashes</span>}
+          {labelTaken.data && <span className="text-xs text-danger">Already taken</span>}
         </Field>
         <Field label="Image URL (optional)"><input className="input" value={image} onChange={(e) => setImage(e.target.value)} /></Field>
         <Field label="Description"><input className="input" value={description} onChange={(e) => setDescription(e.target.value)} /></Field>
         <Field label="Website or post link"><input className="input" value={website} onChange={(e) => setWebsite(e.target.value)} /></Field>
         <Field label="Total supply"><input className="input" value={supply} onChange={(e) => setSupply(e.target.value.replace(/[^0-9]/g, ""))} /></Field>
         <Field label={`Creator share: ${creatorPct}% (into the vault, sold only under the plan)`}>
-          <input type="range" min={1} max={20} value={creatorPct} onChange={(e) => setCreatorPct(Number(e.target.value))} className="w-full accent-blue-600" />
+          <input type="range" min={1} max={20} value={creatorPct} onChange={(e) => setCreatorPct(Number(e.target.value))} className="w-full accent-vow" />
         </Field>
-        <p className="text-xs text-zinc-500 md:col-span-2">
+        <p className="text-xs text-mute md:col-span-2">
           Split: {creatorPct}% creator vault, 40% reserved for pool liquidity, {60 - creatorPct}% sold in the auction.
-          Unsold auction tokens also go to the vault.
+          Unsold auction tokens are burned, and your share shrinks to match how much of the auction sold.
         </p>
       </div>
 
-      <div className="card grid gap-4 md:grid-cols-3">
-        <h2 className="font-medium md:col-span-3">Uniswap auction</h2>
+      <div className="card grid grid-cols-1 gap-4 md:grid-cols-3">
+        <h2 className="font-semibold md:col-span-3">Uniswap auction</h2>
         {pairs.length > 1 && (
           <div className="md:col-span-3 space-y-1">
             <span className="label">Pair: what your token trades against</span>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               {pairs.map((p) => (
                 <button key={p.key} type="button" onClick={() => pickPair(p.key)}
-                  className={`rounded-lg border px-3 py-1.5 text-sm ${p.key === quote.key ? "border-blue-600 bg-blue-50 font-medium text-blue-700" : "border-zinc-200 text-zinc-600 hover:border-zinc-300"}`}>
+                  className={`rounded-lg border px-3 py-1.5 text-sm ${p.key === quote.key ? "border-vow bg-vow-soft font-medium text-vow-deep" : "border-line text-ink-2 hover:border-faint/50"}`}>
                   {symbol || "TOKEN"}/{p.symbol}
                 </button>
               ))}
             </div>
-            <p className="text-xs text-zinc-500">
+            <p className="text-xs text-mute">
               Bids, the raise, the pool and your plan sales all use {quote.symbol}. Your token gets exactly one pool, locked
               forever{quote.native ? "" : `; buyers need ${quote.symbol} (test tokens on Sepolia)`}.
             </p>
@@ -186,9 +186,9 @@ export function LaunchForm() {
         <Field label={`Floor price (${quote.symbol} per token)`}><input className="input" value={floor} onChange={(e) => setFloor(e.target.value)} /></Field>
         <Field label={`Minimum raise (${quote.symbol})`}><input className="input" value={minRaise} onChange={(e) => setMinRaise(e.target.value)} /></Field>
         <Field label={`Creator gets ${upfront}% of the raise at once, ${100 - upfront}% seeds the pool`}>
-          <input type="range" min={2} max={20} value={upfront} onChange={(e) => setUpfront(Number(e.target.value))} className="w-full accent-blue-600" />
+          <input type="range" min={2} max={20} value={upfront} onChange={(e) => setUpfront(Number(e.target.value))} className="w-full accent-vow" />
         </Field>
-        <p className="text-xs text-zinc-500 md:col-span-3">
+        <p className="text-xs text-mute md:col-span-3">
           {(() => {
             const forSale = (Number(supply) * (60 - creatorPct)) / 100;
             const sellout = forSale * Number(floor || 0);
@@ -208,10 +208,10 @@ export function LaunchForm() {
 
       <div className="card space-y-4">
         <div className="flex items-center gap-3">
-          <h2 className="font-medium">Selling plan</h2>
+          <h2 className="font-semibold">Selling plan</h2>
           <button className="btn-ghost text-xs" onClick={() => setPlan({ ...L })}>Reset to limits</button>
         </div>
-        <p className="text-sm text-zinc-500">
+        <p className="text-sm text-mute">
           Sliders start at the safe limits and only move stricter. After launch you can tighten at once; loosening waits{" "}
           {duration(plan.loosenDelay)} and never goes past the limit.
         </p>
@@ -223,11 +223,11 @@ export function LaunchForm() {
             return (
               <label key={r.key} className="space-y-1">
                 <div className="flex justify-between text-sm">
-                  <span className="text-zinc-500">{r.label}</span>
+                  <span className="text-mute">{r.label}</span>
                   <span className="font-medium">{fmt(r.kind, v)}</span>
                 </div>
                 <input type="range" min={min} max={max} step={step} value={Math.min(Math.max(v, min), max)}
-                  onChange={(e) => set(r.key, Number(e.target.value))} className="w-full accent-blue-600" />
+                  onChange={(e) => set(r.key, Number(e.target.value))} className="w-full accent-vow" />
               </label>
             );
           })}
