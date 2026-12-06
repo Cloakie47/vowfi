@@ -23,14 +23,14 @@ export function PlanTable({ plan, limits }: { plan: Plan; limits?: Plan }) {
           const l = limits ? Number(limits[r.key]) : undefined;
           const stricter = l !== undefined && v !== l && r.key !== "tipBps";
           return (
-            <tr key={r.key} className="border-b border-zinc-100 last:border-0">
-              <td className="py-1.5 text-zinc-500">
+            <tr key={r.key} className="border-b border-line-soft last:border-0">
+              <td className="py-1.5 text-mute">
                 {r.label}
-                {r.help && <span className="block text-xs text-zinc-400">{r.help}</span>}
+                {r.help && <span className="block text-xs text-faint">{r.help}</span>}
               </td>
               <td className="py-1.5 text-right font-medium">
                 {fmt(r.kind, v)}
-                {stricter && <span className="ml-2 text-xs text-blue-600">stricter than limit</span>}
+                {stricter && <span className="ml-2 text-xs text-vow">stricter than limit</span>}
               </td>
             </tr>
           );

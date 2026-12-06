@@ -48,7 +48,7 @@ export const ROBOTS = [
 ].join("\n");
 
 export function sitemap(tokens: string[]) {
-  const pages = ["/", "/launch", "/agents", "/llms.txt", "/llms-full.txt", ...tokens.map((t) => `/t/${t}`)];
+  const pages = ["/", "/app", "/launch", "/agents", "/llms.txt", "/llms-full.txt", ...tokens.map((t) => `/t/${t}`)];
   return [
     '<?xml version="1.0" encoding="UTF-8"?>',
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',

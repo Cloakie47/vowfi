@@ -2,10 +2,10 @@ import { EXPLORER } from "@/lib/config";
 import type { TxState } from "@/lib/useTx";
 
 export function TxStatus({ s }: { s: TxState }) {
-  if (s.err) return <p className="text-sm text-red-600 break-words">{s.err}</p>;
+  if (s.err) return <p className="text-sm text-danger break-words">{s.err}</p>;
   if (!s.msg) return null;
   return (
-    <p className="text-sm text-zinc-500">
+    <p className="text-sm text-mute">
       {s.msg}
       {s.hash && (
         <>

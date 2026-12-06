@@ -56,3 +56,9 @@ export function dnsDecode(hex?: string) {
   }
   return labels.join(".");
 }
+
+/// Big raw integers (pool liquidity, for example) as a short readable number: 1.2T, 340M.
+export function compact(v?: bigint | number) {
+  if (v === undefined) return "-";
+  return new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 }).format(Number(v));
+}
